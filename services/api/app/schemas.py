@@ -5,6 +5,8 @@ from typing import List, Dict, Any
 
 class Health(BaseModel):
     status: str = "ok"
+    database_ready: bool = False
+    search_enabled: bool = False
 
 class IngestTopicRequest(BaseModel):
     topic: str
