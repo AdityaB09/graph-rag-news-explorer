@@ -6,6 +6,8 @@ import json
 import time
 from uuid import uuid4
 from datetime import datetime
+from email.utils import parsedate_to_datetime
+from threading import BoundedSemaphore
 from typing import Dict, Any, List, Optional
 
 from fastapi import FastAPI, BackgroundTasks, HTTPException, Query
@@ -22,7 +24,7 @@ from .db import (
     init_schema, SessionLocal, upsert_document, upsert_entity,
     link_doc_entity, expand_graph, engine, Document, Entity, DocEntity
 )
-from .crawler import fetch_url, fetch_rss, fetch_topic
+from .crawler import fetch_url, fetch_rss, fetch_topic, _validate_url
 from .nlp import extract_entities, embed
 from .search import index_document, ensure_index
 
@@ -78,8 +80,13 @@ def _jobs_get(job_id: str) -> Optional[dict]:
             return _memory_jobs.get(job_id)
     return _memory_jobs.get(job_id)
 
-def _jobs_clear_all_memory_only() -> None:
-    _memory_jobs.clear()
+_ingestion_slots = BoundedSemaphore(1)
+
+def _run_ingestion(work):
+    try:
+        work()
+    finally:
+        _ingestion_slots.release()
 
 
 # --------------------------------------------------------------------------------------
@@ -112,14 +119,22 @@ def health():
 # --------------------------------------------------------------------------------------
 # Core ingest worker
 # --------------------------------------------------------------------------------------
-def _ingest_single(url: str, title_hint: str | None = None, source: str = "") -> dict:
+def _ingest_single(url: str, title_hint: str | None = None, source: str = "", summary: str = "", published: str = "") -> dict:
     print(f"[ingest] fetch_url -> {url}")
     page = fetch_url(url)
     title = title_hint or page.get("title") or url
     text = page.get("text") or ""
+    if len(text.strip()) < 100 and summary:
+        from bs4 import BeautifulSoup
+        text = BeautifulSoup(summary, "html.parser").get_text(" ", strip=True)
     if len(text.strip()) < 100:
         raise ValueError("Article content unavailable or too short")
-    published_at = page.get("published_at") or datetime.utcnow()
+    published_at = page.get("published_at")
+    if not published_at and published:
+        try:
+            published_at = parsedate_to_datetime(published)
+        except (ValueError, TypeError):
+            pass
 
     # 1) persist/ensure doc
     doc_id = upsert_document(url=url, title=title, source=source, text=text, published_at=published_at)
@@ -163,7 +178,7 @@ def _ingest_single(url: str, title_hint: str | None = None, source: str = "") ->
         "title": title,
         "url": url,
         "entities": ent_names,
-        "published_at": published_at.isoformat(),
+        "published_at": published_at.isoformat() if published_at else None,
     }
 
 
@@ -177,18 +192,20 @@ def ingest_topic(req: IngestTopicRequest, background_tasks: BackgroundTasks):
 
     def work():
         try:
+            _jobs_set(job_id, "running")
             t = fetch_topic(req.topic)  # {"items": [...], "source_used": ..., "attempts":[...]}
             items = t.get("items") or []
             results = []
-            for i, item in enumerate(items[:20], start=1):
+            for i, item in enumerate(items[:8], start=1):
                 try:
-                    res = _ingest_single(item["url"], item.get("title"), source=f"topic:{t.get('source_used') or 'unknown'}")
+                    res = _ingest_single(item["url"], item.get("title"), source=f"topic:{t.get('source_used') or 'unknown'}", summary=item.get('summary', ''), published=item.get('published', ''))
                     results.append(res)
                     if i % 5 == 0:
                         _jobs_set(job_id, "running", {"ingested_so_far": len(results)})
                 except Exception as ie:
                     print(f"[ingest] item error: {ie}")
-            _jobs_set(job_id, "done", {
+            _jobs_set(job_id, "done" if results else "error", {
+                "error": None if results else "No usable articles retrieved",
                 "count": len(results),
                 "source_used": t.get("source_used"),
                 "attempts": t.get("attempts", []),
@@ -197,7 +214,10 @@ def ingest_topic(req: IngestTopicRequest, background_tasks: BackgroundTasks):
         except Exception as e:
             _jobs_set(job_id, "error", {"error": str(e)})
 
-    background_tasks.add_task(work)
+    if not _ingestion_slots.acquire(blocking=False):
+        _jobs_set(job_id, "error", {"error": "Ingestion busy"})
+        raise HTTPException(429, "Ingestion busy; retry later")
+    background_tasks.add_task(_run_ingestion, work)
     return JobCreateResponse(job_id=job_id)
 
 
@@ -206,22 +226,28 @@ def ingest_topic(req: IngestTopicRequest, background_tasks: BackgroundTasks):
 # --------------------------------------------------------------------------------------
 @app.post("/ingest/rss", response_model=JobCreateResponse)
 def ingest_rss(req: IngestRssRequest, background_tasks: BackgroundTasks):
+    try:
+        _validate_url(req.rss_url)
+    except (ValueError, OSError):
+        raise HTTPException(400, "Unsupported news feed URL")
     job_id = str(uuid4())
     _jobs_set(job_id, "queued")
 
     def work():
         try:
+            _jobs_set(job_id, "running")
             items, diag = fetch_rss(req.rss_url)
             results: List[Dict[str, Any]] = []
-            for i, item in enumerate(items[:30], start=1):
+            for i, item in enumerate(items[:8], start=1):
                 try:
-                    res = _ingest_single(item["url"], item.get("title"), source=req.rss_url)
+                    res = _ingest_single(item["url"], item.get("title"), source=req.rss_url, summary=item.get("summary", ""), published=item.get("published", ""))
                     results.append(res)
                     if i % 5 == 0:
                         _jobs_set(job_id, "running", {"ingested_so_far": len(results)})
                 except Exception as ie:
                     print(f"[ingest] item error: {ie}")
-            _jobs_set(job_id, "done", {
+            _jobs_set(job_id, "done" if results else "error", {
+                "error": None if results else "No usable articles retrieved",
                 "count": len(results),
                 "diag": diag,
                 "ingested": results
@@ -229,7 +255,10 @@ def ingest_rss(req: IngestRssRequest, background_tasks: BackgroundTasks):
         except Exception as e:
             _jobs_set(job_id, "error", {"error": str(e)})
 
-    background_tasks.add_task(work)
+    if not _ingestion_slots.acquire(blocking=False):
+        _jobs_set(job_id, "error", {"error": "Ingestion busy"})
+        raise HTTPException(429, "Ingestion busy; retry later")
+    background_tasks.add_task(_run_ingestion, work)
     return JobCreateResponse(job_id=job_id)
 
 
@@ -238,17 +267,25 @@ def ingest_rss(req: IngestRssRequest, background_tasks: BackgroundTasks):
 # --------------------------------------------------------------------------------------
 @app.post("/ingest/url", response_model=JobCreateResponse)
 def ingest_url(req: IngestUrlRequest, background_tasks: BackgroundTasks):
+    try:
+        _validate_url(req.url)
+    except (ValueError, OSError):
+        raise HTTPException(400, "Unsupported article URL")
     job_id = str(uuid4())
     _jobs_set(job_id, "queued")
 
     def work():
         try:
+            _jobs_set(job_id, "running")
             result = _ingest_single(req.url, source="single-url")
             _jobs_set(job_id, "done", {"ingested": [result]})
         except Exception as e:
             _jobs_set(job_id, "error", {"error": str(e)})
 
-    background_tasks.add_task(work)
+    if not _ingestion_slots.acquire(blocking=False):
+        _jobs_set(job_id, "error", {"error": "Ingestion busy"})
+        raise HTTPException(429, "Ingestion busy; retry later")
+    background_tasks.add_task(_run_ingestion, work)
     return JobCreateResponse(job_id=job_id)
 
 
