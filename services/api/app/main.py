@@ -8,6 +8,7 @@ from uuid import uuid4
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from threading import BoundedSemaphore
+from urllib.parse import urlsplit
 from typing import Dict, Any, List, Optional
 
 from fastapi import FastAPI, BackgroundTasks, HTTPException, Query
@@ -61,11 +62,17 @@ def _job_key(job_id: str) -> str:
 
 def _jobs_set(job_id: str, status: str, result: Optional[dict] = None, ttl_s: int = 24 * 3600) -> None:
     doc = {"status": status, "result": result or {}, "ts": time.time()}
+    now = time.time()
+    for key in list(_memory_jobs):
+        if now - _memory_jobs[key]["ts"] > ttl_s:
+            _memory_jobs.pop(key, None)
+    if len(_memory_jobs) >= 2000:
+        _memory_jobs.pop(next(iter(_memory_jobs)), None)
     if _redis:
         try:
             _redis.setex(_job_key(job_id), ttl_s, json.dumps(doc))
         except Exception as e:
-            print(f"[jobs] setex failed ({e}); using memory")
+            print("[jobs] Redis write failed; using memory")
             _memory_jobs[job_id] = doc
     else:
         _memory_jobs[job_id] = doc
@@ -74,9 +81,9 @@ def _jobs_get(job_id: str) -> Optional[dict]:
     if _redis:
         try:
             raw = _redis.get(_job_key(job_id))
-            return json.loads(raw) if raw else None
+            return json.loads(raw) if raw else _memory_jobs.get(job_id)
         except Exception as e:
-            print(f"[jobs] get failed ({e}); falling back to memory")
+            print("[jobs] Redis read failed; using memory")
             return _memory_jobs.get(job_id)
     return _memory_jobs.get(job_id)
 
@@ -120,13 +127,12 @@ def health():
 # Core ingest worker
 # --------------------------------------------------------------------------------------
 def _ingest_single(url: str, title_hint: str | None = None, source: str = "", summary: str = "", published: str = "") -> dict:
-    print(f"[ingest] fetch_url -> {url}")
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("Invalid article source URL")
     page = fetch_url(url)
     title = title_hint or page.get("title") or url
     text = page.get("text") or ""
-    if len(text.strip()) < 100 and summary:
-        from bs4 import BeautifulSoup
-        text = BeautifulSoup(summary, "html.parser").get_text(" ", strip=True)
     if len(text.strip()) < 100 and summary:
         from bs4 import BeautifulSoup
         text = BeautifulSoup(summary, "html.parser").get_text(" ", strip=True)
@@ -203,12 +209,10 @@ def ingest_topic(req: IngestTopicRequest, background_tasks: BackgroundTasks):
                 try:
                     res = _ingest_single(item["url"], item.get("title"), source=f"topic:{t.get('source_used') or 'unknown'}", summary=item.get('summary', ''), published=item.get('published', ''))
                     results.append(res)
-                    if True:
-                        _jobs_set(job_id, "running", {"ingested_so_far": len(results)})
+                    _jobs_set(job_id, "running", {"ingested_so_far": len(results)})
                 except Exception as ie:
                     print(f"[ingest] item error: {ie}")
             _jobs_set(job_id, "done" if results else "error", {
-                "error": None if results else "No usable articles retrieved",
                 "count": len(results),
                 "error": None if results else "No usable article content was retrieved",
                 "source_used": t.get("source_used"),
@@ -216,7 +220,7 @@ def ingest_topic(req: IngestTopicRequest, background_tasks: BackgroundTasks):
                 "ingested": results,
             })
         except Exception as e:
-            _jobs_set(job_id, "error", {"error": str(e)})
+            _jobs_set(job_id, "error", {"error": "Ingestion failed; check source availability"})
 
     if not _ingestion_slots.acquire(blocking=False):
         _jobs_set(job_id, "error", {"error": "Ingestion busy"})
@@ -257,7 +261,7 @@ def ingest_rss(req: IngestRssRequest, background_tasks: BackgroundTasks):
                 "ingested": results
             })
         except Exception as e:
-            _jobs_set(job_id, "error", {"error": str(e)})
+            _jobs_set(job_id, "error", {"error": "Ingestion failed; check source availability"})
 
     if not _ingestion_slots.acquire(blocking=False):
         _jobs_set(job_id, "error", {"error": "Ingestion busy"})
@@ -284,7 +288,7 @@ def ingest_url(req: IngestUrlRequest, background_tasks: BackgroundTasks):
             result = _ingest_single(req.url, source="single-url")
             _jobs_set(job_id, "done", {"ingested": [result]})
         except Exception as e:
-            _jobs_set(job_id, "error", {"error": str(e)})
+            _jobs_set(job_id, "error", {"error": "Ingestion failed; check source availability"})
 
     if not _ingestion_slots.acquire(blocking=False):
         _jobs_set(job_id, "error", {"error": "Ingestion busy"})
@@ -391,6 +395,8 @@ def admin_checks():
 @app.get("/search")
 def search_documents(q: str = Query(..., min_length=2, max_length=120), limit: int = Query(20, ge=1, le=50)):
     from sqlalchemy import or_
+    if len(q.strip()) < 2:
+        raise HTTPException(422, "Enter at least two non-space characters")
     pattern = "%" + q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     with SessionLocal() as s:
         rows = s.scalars(select(Document).where(or_(Document.title.ilike(pattern), Document.text.ilike(pattern))).order_by(desc(Document.published_at)).limit(limit)).all()
