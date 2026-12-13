@@ -169,7 +169,7 @@ def expand_graph(seed_ids: List[str], window_days: int = 30) -> Tuple[list, list
     from sqlalchemy import or_
     since = datetime.utcnow() - timedelta(days=window_days)
     with SessionLocal() as s:
-        query = select(Document).where(Document.published_at >= since)
+        query = select(Document).where(or_(Document.published_at >= since, Document.published_at.is_(None)))
         if seed_ids:
             doc_ids, names = [], []
             for seed in seed_ids:
@@ -182,7 +182,7 @@ def expand_graph(seed_ids: List[str], window_days: int = 30) -> Tuple[list, list
                     names.append(seed[4:].upper())
             linked = select(DocEntity.doc_id).join(Entity, Entity.id == DocEntity.ent_id).where(func.upper(Entity.name).in_(names))
             query = query.where(or_(Document.id.in_(doc_ids), Document.id.in_(linked)))
-        docs = s.scalars(query.order_by(desc(Document.published_at)).limit(60)).all()
+        docs = s.scalars(query.order_by(desc(Document.published_at).nulls_last()).limit(60)).all()
         nodes = [{"id": f"doc:{d.id}", "label": d.title or d.url, "type": "doc", "url": d.url, "source": d.source, "published_at": d.published_at.isoformat() if d.published_at else None} for d in docs]
         pairs = s.execute(select(DocEntity.doc_id, Entity.name, Entity.type).join(Entity, Entity.id == DocEntity.ent_id).where(DocEntity.doc_id.in_([d.id for d in docs])).order_by(DocEntity.id).limit(600)).all()
         entities, edges, seen = {}, [], set()
