@@ -1,0 +1,57 @@
+"""Run only against a disposable test database; never use production credentials."""
+import os
+import unittest
+from unittest.mock import patch
+
+if os.getenv("GRAPH_RAG_TEST_DB") != "1":
+    raise unittest.SkipTest("Use an isolated PostgreSQL test database")
+
+from app import db, main, crawler
+from app.schemas import ExpandRequest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+class InterviewReadiness(unittest.TestCase):
+    def test_seed_scope_and_edge_integrity(self):
+        from datetime import datetime, timezone
+        a = db.upsert_document(url="https://example.test/a", title="Alpha", text="Alpha", published_at=datetime.now(timezone.utc))
+        b = db.upsert_document(url="https://example.test/b", title="Beta", text="Beta", published_at=datetime.now(timezone.utc))
+        with db.SessionLocal() as session:
+            entity = db.upsert_entity(session, "TestAlpha", "ORG")
+            db.link_doc_entity(session, doc_id=a, ent_id=entity, relation="MENTION")
+            session.commit()
+        nodes, edges = db.expand_graph(["ent:TESTALPHA"], 30)
+        ids = {n["id"] for n in nodes}
+        self.assertIn(f"doc:{a}", ids)
+        self.assertNotIn(f"doc:{b}", ids)
+        self.assertTrue(edges)
+        self.assertTrue(all(e["source"] in ids and e["target"] in ids for e in edges))
+
+    def test_health_and_admin_route(self):
+        client = TestClient(main.app)
+        self.assertEqual(client.get("/health").status_code, 200)
+        self.assertTrue(client.get("/health").json()["database_ready"])
+        self.assertNotIn("/admin/flush", main.app.openapi()["paths"])
+
+    def test_search(self):
+        db.upsert_document(url="https://example.test/search", title="UniqueInterviewKeyword", text="search evidence")
+        result = TestClient(main.app).get("/search", params={"q":"UniqueInterviewKeyword"})
+        self.assertEqual(result.status_code, 200)
+        self.assertTrue(result.json()["items"])
+
+    def test_reject_unsafe_sources(self):
+        for url in ["http://localhost", "https://127.0.0.1", "file:///tmp/data", "https://example.test"]:
+            with self.subTest(url=url), self.assertRaises((ValueError, OSError)):
+                crawler._validate_url(url)
+
+    def test_invalid_window(self):
+        with self.assertRaises(ValidationError):
+            ExpandRequest(window_days=0)
+
+    def test_empty_ingestion(self):
+        with patch.object(main, "fetch_url", return_value={"text":"","title":"Empty"}):
+            with self.assertRaises(ValueError):
+                main._ingest_single("https://www.nasa.gov/empty")
+
+if __name__ == "__main__":
+    unittest.main()
