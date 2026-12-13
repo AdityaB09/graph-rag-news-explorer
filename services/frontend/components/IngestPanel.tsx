@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
-type Props = { apiBase: string; ready?: boolean; onComplete?: () => void };
+type Props = { apiBase: string; ready?: boolean; onComplete?: (docs: any[]) => void };
 type Kind = "topic" | "rss" | "url";
-const samples = {topic:"AI semiconductor manufacturing",rss:"https://feeds.bbci.co.uk/news/technology/rss.xml",url:"https://science.nasa.gov/mission/webb/"};
+const samples = {topic:"NASA space telescope",rss:"https://feeds.bbci.co.uk/news/science_and_environment/rss.xml",url:"https://science.nasa.gov/mission/webb/"};
 export default function IngestPanel({apiBase, ready=true, onComplete}: Props) {
  const [kind,setKind]=useState<Kind>("topic");
  const [value,setValue]=useState(samples.topic);
@@ -17,7 +17,7 @@ export default function IngestPanel({apiBase, ready=true, onComplete}: Props) {
    setBusy(true);setFailed(false);setStatus("Submitting ingestion job…");
    try{
      const response=await fetch(apiBase+"/ingest/"+kind,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[kind==="rss"?"rss_url":kind]:value.trim()}),signal:c.signal});
-     if(!response.ok)throw Error("Submission failed (HTTP "+response.status+")");
+     if(!response.ok){const e=await response.json().catch(()=>({}));throw Error(e.detail||"Submission failed (HTTP "+response.status+")");}
      const {job_id}=await response.json();
      if(!job_id)throw Error("No job identifier returned");
      while(!c.signal.aborted){
@@ -28,7 +28,7 @@ export default function IngestPanel({apiBase, ready=true, onComplete}: Props) {
        if(job.status==="done"){
          const count=job.result?.ingested?.length??0;
          if(!count)throw Error("No usable articles retrieved");
-         setStatus("Completed · "+count+" article(s) processed");onComplete?.();return;
+         const items=job.result.ingested;const full=items.filter((d:any)=>d.content_kind==="article").length;setStatus("Completed · "+count+" records ("+full+" full articles, "+(count-full)+" feed records)");onComplete?.(items);return;
        }
        setStatus(job.status==="queued"?"Queued · retrieving sources…":"Processing · "+(job.result?.ingested_so_far??0)+" articles saved");
        await new Promise(resolve=>setTimeout(resolve,2000));
@@ -38,7 +38,7 @@ export default function IngestPanel({apiBase, ready=true, onComplete}: Props) {
    finally{clearTimeout(timer);active.current=null;setBusy(false);}
  }
  return <section className="panel">
-   <h2>Ingest news</h2><p className="muted">Collect articles and extract document–entity mentions.</p>
+   <h2>Ingest news</h2><p className="muted">Collect articles or clearly labeled feed records and extract document–entity mentions.</p>
    <div className="tabs">{(["topic","rss","url"] as Kind[]).map(k=><button key={k} className={kind===k?"selected":""} disabled={busy} onClick={()=>{setKind(k);setValue(samples[k]);setStatus("");}}>{k==="topic"?"Topic":k==="rss"?"RSS feed":"Article URL"}</button>)}</div>
    <label htmlFor="ingest-input">{kind==="topic"?"News topic":kind==="rss"?"Approved RSS feed":"Approved article URL"}</label>
    <input id="ingest-input" value={value} onChange={e=>setValue(e.target.value)} disabled={busy}/>
