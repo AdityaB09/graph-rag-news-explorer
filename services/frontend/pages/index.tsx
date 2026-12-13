@@ -90,32 +90,28 @@ export default function HomePage() {
   const [expandData, setExpandData] = useState<{ nodes: any[]; edges: any[] } | null>(null);
 
   useEffect(() => {
-    (async () => {
-      try {
-        const r = await fetch(`${API}/health`, { cache: "no-store" });
-        if (!r.ok) throw new Error("health not ok");
-        const json = (await r.json()) as Health;
-        setHealth(json.status === "ok" ? "ok" : "down");
-
-        // Allow an env override to force-disable search on Vercel:
-        const envDisable =
-          (process.env.NEXT_PUBLIC_SEARCH_DISABLED || "").toString().trim() === "1" ||
-          (process.env.NEXT_PUBLIC_SEARCH_DISABLED || "").toString().toLowerCase() === "true";
-
-        if (envDisable) {
-          setSearchEnabled(false);
-        } else if (typeof json.search_enabled === "boolean") {
-          setSearchEnabled(json.search_enabled);
-        } else {
-          // default to true locally, false on serverless if you prefer:
-          setSearchEnabled(false);
+    let mounted=true;
+    const probe=async()=>{
+      if(connecting)return;
+      const c=new AbortController(),timer=setTimeout(()=>c.abort(),12000);
+      try{
+        const r=await fetch(API+"/health",{cache:"no-store",signal:c.signal});
+        if(!r.ok)throw Error("Not ready");
+        const j=(await r.json()) as Health;
+        if(j.status!=="ok")throw Error("Not ready");
+        if(mounted){
+          setHealth("ok");
+          setSearchEnabled(!["1","true"].includes((process.env.NEXT_PUBLIC_SEARCH_DISABLED||"").toLowerCase())&&j.search_enabled===true);
+          setRevision(v=>v+1);
         }
-      } catch {
-        setHealth("down");
-        setSearchEnabled(false);
-      }
-    })();
-  }, []);
+      }catch{if(mounted){setHealth("down");setSearchEnabled(false)}}
+      finally{clearTimeout(timer)}
+    };
+    void probe();
+    const focus=()=>void probe();
+    window.addEventListener("focus",focus);
+    return()=>{mounted=false;window.removeEventListener("focus",focus)};
+  }, [connecting]);
 
   async function connectEngine(){
     if(connecting)return;
@@ -148,7 +144,7 @@ export default function HomePage() {
           "Inter, system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica, Arial",
       }}
     >
-      <section style={{padding:16,border:"1px solid #c5d4cb",borderRadius:10,marginBottom:16,display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,background:"#edf5ef"}}><strong role="status">{connecting?"Connecting to analysis engine…":health==="ok"?"Analysis engine connected":"Analysis engine"}</strong><a href={BACKEND+"/health"} target="_blank" rel="noopener noreferrer" style={{color:"#14532d",textDecoration:"underline"}}>Open backend ↗</a>{health!=="ok"&&<button style={btnPrimary} disabled={connecting} onClick={connectEngine}>{connecting?"Connecting…":"Start backend"}</button>}</section>
+      <section style={{padding:16,border:"1px solid #e5e7eb",borderRadius:10,marginBottom:16,display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,background:"#f8fafc"}}><strong role="status">{connecting?"Starting backend…":health==="ok"?"Backend connected":"Analysis engine"}</strong><a href={BACKEND+"/health"} target="_blank" rel="noopener noreferrer" style={{color:"#2f6df6",textDecoration:"underline"}}>Open backend ↗</a>{health!=="ok"&&<button style={btnPrimary} disabled={connecting} onClick={connectEngine}>{connecting?"Connecting…":"Start backend"}</button>}</section>
       <div style={{ marginBottom: 8 }}>
         <b>API:</b>{" "}
         <span style={{ color: health === "ok" ? "#0a7a0a" : "#b00020" }}>
