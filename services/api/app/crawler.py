@@ -5,8 +5,6 @@ from __future__ import annotations
 import os
 import ipaddress
 import socket
-import ipaddress
-import socket
 import re
 import urllib.parse
 from typing import Any, Dict, List, Tuple, Optional
@@ -59,17 +57,11 @@ def _validate_url(url: str) -> None:
 
 def _http_get(url: str, rss: bool = False) -> requests.Response:
     # Public demo accepts trusted publishers only. Each redirect is checked.
-    allowed = {x.strip().lower() for x in os.getenv("CRAWLER_ALLOWED_HOSTS", "news.google.com,www.google.com,www.bing.com,bing.com,feeds.bbci.co.uk,www.bbc.com,bbc.com,www.bbc.co.uk,bbc.co.uk,www.nasa.gov,nasa.gov,science.nasa.gov,www.reuters.com,reuters.com,apnews.com,www.theguardian.com,theguardian.com,techcrunch.com,arstechnica.com,www.cnbc.com,edition.cnn.com,www.cnn.com,cnn.com,www.espn.com,www.aljazeera.com,www.npr.org,npr.org").split(",") if x.strip()}
     headers = dict(_DEFAULT_RSS_HEADERS if rss else _DEFAULT_HTML_HEADERS)
     with requests.Session() as session:
         session.trust_env = False
         for _ in range(6):
-            u = urllib.parse.urlsplit(url)
-            if u.scheme != "https" or u.hostname not in allowed or u.username or u.password or u.port not in (None, 443):
-                raise ValueError("URL must use HTTPS and an approved news publisher")
-            addresses = socket.getaddrinfo(u.hostname, 443, type=socket.SOCK_STREAM)
-            if not addresses or any(not ipaddress.ip_address(a[4][0]).is_global for a in addresses):
-                raise ValueError("Publisher did not resolve to a public address")
+            _validate_url(url)
             with session.get(url, headers=headers, timeout=(5, 12), allow_redirects=False, stream=True) as r:
                 if r.is_redirect:
                     url = urllib.parse.urljoin(url, r.headers["Location"])
@@ -111,7 +103,7 @@ def _extract_text(html: str) -> str:
 # -------------------- RSS parsing --------------------
 def _parse_rss(raw_or_url: Any) -> List[Dict[str, Any]]:
     """
-    Accepts raw bytes OR a URL; feedparser can fetch URLs itself.
+    Accepts only bytes from the restricted HTTP client.
     Returns a uniform list of {url,title,summary,published} items.
     """
     if not isinstance(raw_or_url, bytes):
@@ -145,7 +137,7 @@ def _parse_rss(raw_or_url: Any) -> List[Dict[str, Any]]:
 def fetch_rss(rss_url: str) -> Tuple[List[Dict[str, Any]], str]:
     """
     Returns (items, diag).
-    Try requests+parse first; if that fails, let feedparser fetch the URL directly.
+    Fetch through the restricted HTTP client; never let the parser fetch a URL.
     """
     try:
         r = _http_get(rss_url, rss=True)
