@@ -9,13 +9,13 @@ class Health(BaseModel):
     search_enabled: bool = False
 
 class IngestTopicRequest(BaseModel):
-    topic: str
+    topic: str = Field(min_length=2, max_length=120)
 
 class IngestRssRequest(BaseModel):
-    rss_url: str
+    rss_url: str = Field(min_length=8, max_length=2048)
 
 class IngestUrlRequest(BaseModel):
-    url: str
+    url: str = Field(min_length=8, max_length=2048)
 
 class JobCreateResponse(BaseModel):
     job_id: str
@@ -28,7 +28,12 @@ class JobStatusResponse(BaseModel):
 class GraphNode(BaseModel):
     id: str
     label: str
-    type: str  # "ent"|"doc"
+    type: str
+    url: str | None = None
+    source: str | None = None
+    published_at: str | None = None
+    entity_type: str | None = None
+    mentions: int | None = None
 
 class GraphEdge(BaseModel):
     source: str
@@ -36,9 +41,9 @@ class GraphEdge(BaseModel):
     label: str
 
 class ExpandRequest(BaseModel):
-    seed_ids: List[str] = Field(default_factory=list)
+    seed_ids: List[str] = Field(default_factory=list, max_length=20)
     max_hops: int = 2
-    window_days: int = 14
+    window_days: int = Field(14, ge=1, le=3650)
 
 class ExpandResponse(BaseModel):
     nodes: List[GraphNode]
