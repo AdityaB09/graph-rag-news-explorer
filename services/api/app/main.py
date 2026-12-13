@@ -205,7 +205,7 @@ def ingest_topic(req: IngestTopicRequest, background_tasks: BackgroundTasks):
             t = fetch_topic(req.topic)  # {"items": [...], "source_used": ..., "attempts":[...]}
             items = t.get("items") or []
             results = []
-            for i, item in enumerate(items[:8], start=1):
+            for i, item in enumerate(items[:5], start=1):
                 try:
                     res = _ingest_single(item["url"], item.get("title"), source=f"topic:{t.get('source_used') or 'unknown'}", summary=item.get('summary', ''), published=item.get('published', ''))
                     results.append(res)
@@ -214,7 +214,6 @@ def ingest_topic(req: IngestTopicRequest, background_tasks: BackgroundTasks):
                     print(f"[ingest] item error: {ie}")
             _jobs_set(job_id, "done" if results else "error", {
                 "count": len(results),
-                "error": None if results else "No usable article content was retrieved",
                 "source_used": t.get("source_used"),
                 "attempts": t.get("attempts", []),
                 "ingested": results,
@@ -246,12 +245,11 @@ def ingest_rss(req: IngestRssRequest, background_tasks: BackgroundTasks):
             _jobs_set(job_id, "running")
             items, diag = fetch_rss(req.rss_url)
             results: List[Dict[str, Any]] = []
-            for i, item in enumerate(items[:8], start=1):
+            for i, item in enumerate(items[:5], start=1):
                 try:
                     res = _ingest_single(item["url"], item.get("title"), source=req.rss_url, summary=item.get("summary", ""), published=item.get("published", ""))
                     results.append(res)
-                    if i % 5 == 0:
-                        _jobs_set(job_id, "running", {"ingested_so_far": len(results)})
+                    _jobs_set(job_id, "running", {"ingested_so_far": len(results)})
                 except Exception as ie:
                     print(f"[ingest] item error: {ie}")
             _jobs_set(job_id, "done" if results else "error", {
