@@ -1,205 +1,58 @@
-// components/GraphVis.tsx
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React,{useEffect,useRef,useState} from "react";
 import * as d3 from "d3";
-
-export type VisNode = {
-  id: string;
-  label: string;
-  type: "doc" | "entity";
-  x?: number;
-  y?: number;
-  url?: string;
-};
-
-export type VisEdge = {
-  source: string; // id of source node
-  target: string; // id of target node
-  label?: string;
-};
-
-type Props = {
-  apiBase?: string; // not used here, but kept for API parity
-  data: { nodes: VisNode[]; edges: VisEdge[] } | null;
-  height?: number;
-};
-
-function asNode(obj: any): VisNode | undefined {
-  // If it's already a node object, return it; if it's an id (string), return undefined (caller can map by id)
-  if (obj && typeof obj === "object" && "id" in obj) return obj as VisNode;
-  return undefined;
-}
-
-export default function GraphVis({ data, height = 520 }: Props) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const [dims, setDims] = useState<{ w: number; h: number }>({ w: 900, h: height });
-
-  // Resize observer
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => {
-      const rect = el.getBoundingClientRect();
-      setDims({ w: Math.max(320, rect.width), h: height });
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [height]);
-
-  const { nodes, edges, nodeById } = useMemo(() => {
-    const nodes = data?.nodes ?? [];
-    const edges = data?.edges ?? [];
-    const nodeById = new Map(nodes.map((n) => [n.id, n]));
-    return { nodes, edges, nodeById };
-  }, [data]);
-
-  useEffect(() => {
-    const svg = d3.select(svgRef.current);
-    svg.selectAll("*").remove();
-    if (!nodes.length) return;
-
-    const { w, h } = dims;
-
-    // Root group for pan/zoom
-    const gRoot = svg.append("g");
-    const gLinks = gRoot.append("g").attr("class", "links");
-    const gNodes = gRoot.append("g").attr("class", "nodes");
-    const gLabels = gRoot.append("g").attr("class", "labels");
-
-    // Pan & zoom
-    svg.call(
-      d3
-        .zoom<SVGSVGElement, unknown>()
-        .scaleExtent([0.2, 4])
-        .on("zoom", (ev) => {
-          gRoot.attr("transform", ev.transform.toString());
-        })
-    );
-
-    // D3 sim copies of nodes/links
-    const simNodes: any[] = nodes.map((n) => ({ ...n }));
-    const simLinks: any[] = edges.filter(e => nodeById.has(e.source) && nodeById.has(e.target)).map((e) => ({ ...e })); // source/target are IDs; forceLink will resolve via id()
-
-    // Helpers that work whether link endpoints are objects or ids
-    const getSrcNode = (l: any): VisNode | undefined => asNode(l.source) ?? (l.source ? (nodeById.get(l.source) as any) : undefined);
-    const getTgtNode = (l: any): VisNode | undefined => asNode(l.target) ?? (l.target ? (nodeById.get(l.target) as any) : undefined);
-
-    // Link distance: longer from docs, shorter between entities
-    const linkDistance = (l: any) => {
-      const srcType = getSrcNode(l)?.type ?? "entity";
-      const tgtType = getTgtNode(l)?.type ?? "entity";
-      const isDocEdge = srcType === "doc" || tgtType === "doc";
-      return isDocEdge ? 120 : 80;
-    };
-
-    // Link strength a touch lower to spread things out
-    const linkStrength = (l: any) => {
-      const srcType = getSrcNode(l)?.type ?? "entity";
-      const tgtType = getTgtNode(l)?.type ?? "entity";
-      return srcType === "doc" || tgtType === "doc" ? 0.08 : 0.12;
-    };
-
-    const sim = d3
-      .forceSimulation(simNodes)
-      .force(
-        "link",
-        d3
-          .forceLink(simLinks)
-          .id((d: any) => d.id) // <- critical: resolve by string id
-          .distance(linkDistance as any)
-          .strength(linkStrength as any)
-      )
-      .force("charge", d3.forceManyBody().strength(-160))
-      .force("center", d3.forceCenter(w / 2, h / 2))
-      .force("collision", d3.forceCollide().radius((d: any) => (d.type === "doc" ? 26 : 18)));
-
-    // Visual density: fade things a bit when graphs are busy
-    const manyNodes = nodes.length > 60;
-    const nodeOpacity = manyNodes ? 0.6 : 0.9;
-    const linkOpacity = manyNodes ? 0.35 : 0.55;
-    const labelOpacity = manyNodes ? 0.7 : 1;
-
-    // Draw links
-    const link = gLinks
-      .selectAll("line")
-      .data(simLinks)
-      .enter()
-      .append("line")
-      .attr("stroke", "#9aa4b2")
-      .attr("stroke-width", 1.2)
-      .attr("stroke-opacity", linkOpacity);
-
-    // Draw nodes
-    const node = gNodes
-      .selectAll("circle")
-      .data(simNodes)
-      .enter()
-      .append("circle")
-      .attr("r", (d: any) => (d.type === "doc" ? 10 : 7))
-      .attr("fill", (d: any) => (d.type === "doc" ? "#2f6df6" : "#06b6d4"))
-      .attr("fill-opacity", nodeOpacity)
-      .attr("stroke", "#fff")
-      .attr("stroke-width", 1.5)
-      .call(
-        d3
-          .drag<SVGCircleElement, any>()
-          .on("start", (event, d: any) => {
-            if (!event.active) sim.alphaTarget(0.3).restart();
-            d.fx = d.x;
-            d.fy = d.y;
-          })
-          .on("drag", (event, d: any) => {
-            d.fx = event.x;
-            d.fy = event.y;
-          })
-          .on("end", (event, d: any) => {
-            if (!event.active) sim.alphaTarget(0);
-            d.fx = null;
-            d.fy = null;
-          })
-      )
-      .append("title")
-      .text((d: any) => d.label || d.id);
-
-    // Labels
-    const label = gLabels
-      .selectAll("text")
-      .data(simNodes)
-      .enter()
-      .append("text")
-      .attr("font-family", "Inter, system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica, Arial")
-      .attr("font-size", (d: any) => (d.type === "doc" ? 12 : 11))
-      .attr("stroke", "white")
-      .attr("stroke-width", 3)
-      .attr("paint-order", "stroke")
-      .attr("fill", "#111827")
-      .attr("fill-opacity", labelOpacity)
-      .attr("pointer-events", "none")
-      .text((d: any) => (d.label?.length > 60 ? d.label.slice(0, 57) + "…" : d.label || d.id));
-
-    sim.on("tick", () => {
-      link
-        .attr("x1", (d: any) => (asNode(d.source)?.x ?? (d.source?.x ?? 0)))
-        .attr("y1", (d: any) => (asNode(d.source)?.y ?? (d.source?.y ?? 0)))
-        .attr("x2", (d: any) => (asNode(d.target)?.x ?? (d.target?.x ?? 0)))
-        .attr("y2", (d: any) => (asNode(d.target)?.y ?? (d.target?.y ?? 0)));
-
-      gNodes
-        .selectAll<SVGCircleElement, any>("circle")
-        .attr("cx", (d: any) => d.x)
-        .attr("cy", (d: any) => d.y);
-
-      label.attr("x", (d: any) => d.x + 12).attr("y", (d: any) => d.y + 4);
-    });
-
-    return () => {
-      sim.stop();
-    };
-  }, [nodes, edges, nodeById, dims]);
-
-  return (
-    <div ref={containerRef} style={{ width: "100%", height, borderRadius: 8, overflow: "hidden", background: "#fafafa" }}>
-      <svg ref={svgRef} width={"100%"} height={height} style={{ display: "block" }} />
-    </div>
-  );
+export type VisNode={id:string;label:string;type:"doc"|"entity";url?:string;source?:string;entity_type?:string};
+export type VisEdge={source:string;target:string;label?:string};
+type Node=VisNode & d3.SimulationNodeDatum;
+type Edge=d3.SimulationLinkDatum<Node> & {label?:string};
+type Props={apiBase?:string;data:{nodes:VisNode[];edges:VisEdge[]}|null;height?:number};
+function safeLink(url?:string){try{const u=new URL(url||"");return ["https:","http:"].includes(u.protocol)?u.href:undefined}catch{return undefined}}
+export default function GraphVis({data,height=620}:Props){
+ const wrap=useRef<HTMLDivElement>(null),svgRef=useRef<SVGSVGElement>(null);
+ const controls=useRef<{fit:()=>void;zoom:(n:number)=>void}|null>(null);
+ const [width,setWidth]=useState(800),[selected,setSelected]=useState<VisNode|null>(null);
+ const [labels,setLabels]=useState(false);
+ useEffect(()=>{const el=wrap.current;if(!el)return;const ro=new ResizeObserver(()=>setWidth(Math.max(1,el.clientWidth)));ro.observe(el);return()=>ro.disconnect()},[]);
+ useEffect(()=>{setSelected(null)},[data]);
+ useEffect(()=>{
+  if(!svgRef.current)return;
+  const svg=d3.select(svgRef.current);svg.selectAll("*").remove();
+  if(!data?.nodes.length)return;
+  const nodes:Node[]=data.nodes.map(n=>({...n}));
+  const ids=new Set(nodes.map(n=>n.id));
+  const edges:Edge[]=data.edges.filter(e=>ids.has(e.source)&&ids.has(e.target)).map(e=>({...e}));
+  const degree=new Map<string,number>();for(const e of data.edges){degree.set(e.source,(degree.get(e.source)||0)+1);degree.set(e.target,(degree.get(e.target)||0)+1)}
+  const root=svg.append("g");
+  const zoom=d3.zoom<SVGSVGElement,unknown>().scaleExtent([0.05,5]).on("zoom",e=>root.attr("transform",e.transform.toString()));
+  svg.call(zoom);
+  const sim=d3.forceSimulation<Node>(nodes)
+   .force("link",d3.forceLink<Node,Edge>(edges).id(n=>n.id).distance(100).strength(.35))
+   .force("charge",d3.forceManyBody().strength(-120))
+   .force("center",d3.forceCenter(width/2,height/2))
+   .force("collision",d3.forceCollide<Node>().radius(n=>n.type==="doc"?24:18)).stop();
+  sim.tick(180);
+  const lines=root.append("g").selectAll("line").data(edges).join("line").attr("stroke","#a0afc0").attr("stroke-width",1.3).attr("stroke-opacity",.6);
+  const circles=root.append("g").selectAll("circle").data(nodes).join("circle")
+   .attr("r",n=>n.type==="doc"?10:Math.min(15,7+Math.sqrt(degree.get(n.id)||0)))
+   .attr("fill",n=>n.type==="doc"?"#2459cd":"#0891b2").attr("stroke","#fff").attr("stroke-width",1.5)
+   .attr("tabindex",0).attr("role","button").attr("aria-label",n=>n.label).style("cursor","pointer");
+  circles.append("title").text(n=>n.label);
+  const label=root.append("g").selectAll("text").data(nodes).join("text").attr("font-size",12).attr("fill","#13233a")
+   .attr("stroke","#fff").attr("stroke-width",3).attr("paint-order","stroke").attr("pointer-events","none")
+   .attr("display",n=>labels||nodes.length<30||n.type==="entity"&&(degree.get(n.id)||0)>=3?null:"none")
+   .text(n=>n.label.length>38?n.label.slice(0,35)+"…":n.label);
+  function draw(){lines.attr("x1",e=>(e.source as Node).x||0).attr("y1",e=>(e.source as Node).y||0).attr("x2",e=>(e.target as Node).x||0).attr("y2",e=>(e.target as Node).y||0);circles.attr("cx",n=>n.x||0).attr("cy",n=>n.y||0);label.attr("x",n=>(n.x||0)+12).attr("y",n=>(n.y||0)+4)}
+  function fit(){const bounds=root.node()?.getBBox();if(!bounds||!bounds.width||!bounds.height)return;const scale=Math.min(1.25,(width-48)/bounds.width,(height-48)/bounds.height);svg.call(zoom.transform,d3.zoomIdentity.translate(width/2,height/2).scale(Math.max(.05,scale)).translate(-bounds.x-bounds.width/2,-bounds.y-bounds.height/2))}
+  function focus(n:Node){setSelected(n);const connected=new Set([n.id]);for(const e of edges){const a=(e.source as Node).id,b=(e.target as Node).id;if(a===n.id)connected.add(b);if(b===n.id)connected.add(a)}circles.attr("opacity",v=>connected.has(v.id)?1:.18);lines.attr("stroke-opacity",e=>(e.source as Node).id===n.id||(e.target as Node).id===n.id?1:.1);label.attr("display",v=>connected.has(v.id)?null:"none").attr("opacity",1)}
+  circles.on("click",(_,n)=>focus(n)).on("keydown",(e,n)=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();focus(n)}})
+   .call(d3.drag<SVGCircleElement,Node>().on("start",(_,n)=>{n.fx=n.x;n.fy=n.y;sim.alphaTarget(.2).restart()}).on("drag",(e,n)=>{n.fx=e.x;n.fy=e.y}).on("end",(_,n)=>{n.fx=null;n.fy=null;sim.alphaTarget(0)}));
+  svg.on("dblclick.zoom",null).on("click.clear",e=>{if(e.target===svgRef.current){setSelected(null);circles.attr("opacity",1);lines.attr("stroke-opacity",.6);label.attr("display",n=>labels||nodes.length<30||n.type==="entity"&&(degree.get(n.id)||0)>=3?null:"none")}});
+  sim.on("tick",draw);draw();fit();
+  controls.current={fit,zoom:n=>svg.call(zoom.scaleBy,n)};
+  return()=>{sim.stop();svg.on(".zoom",null).on(".clear",null);controls.current=null};
+ },[data,width,height,labels]);
+ return <div>
+  <div className="actions" aria-label="Graph controls"><button onClick={()=>controls.current?.zoom(1.3)} aria-label="Zoom in">＋</button><button onClick={()=>controls.current?.zoom(1/1.3)} aria-label="Zoom out">−</button><button onClick={()=>controls.current?.fit()}>Fit graph</button><button aria-pressed={labels} onClick={()=>setLabels(v=>!v)}>{labels?"Fewer labels":"Show all labels"}</button><button onClick={()=>{if(wrap.current?.requestFullscreen)void wrap.current.requestFullscreen().catch(()=>{})}}>Fullscreen</button><span className="muted">{data?.nodes.length||0} nodes · {data?.edges.length||0} links</span></div>
+  <div ref={wrap} className="graph-canvas" style={{width:"100%",height,overflow:"hidden",borderRadius:12,border:"1px solid #d9e2ed",background:"radial-gradient(#d9e2ed 1px, #f8fafc 1px)",backgroundSize:"20px 20px"}}><svg ref={svgRef} width="100%" height="100%" aria-label="Interactive document entity graph" style={{display:"block",touchAction:"none"}}/></div>
+  {selected?<div className="node-detail"><b>{selected.label}</b><p className="muted">{selected.type==="doc"?"Document":selected.entity_type||"Entity"} · {data?.edges.filter(e=>e.source===selected.id||e.target===selected.id).length||0} mention links in this graph</p>{safeLink(selected.url)&&<a href={safeLink(selected.url)} target="_blank" rel="noreferrer">Open original source ↗</a>}</div>:<p className="muted">Select a node to highlight its neighbors. Double-click is not required; use the zoom and fit controls.</p>}
+ </div>
 }
