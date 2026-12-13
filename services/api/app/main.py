@@ -46,7 +46,7 @@ if REDIS_URL:
         _redis = redis.from_url(REDIS_URL, decode_responses=True, ssl=use_ssl)
         _redis.ping()
         _redis_mode = "redis"
-        print(f"[jobs] Redis OK via {REDIS_URL[:32]}... (ssl={use_ssl})")
+        print("[jobs] Redis connected")")
     except Exception as _e:
         print(f"[jobs] Redis unavailable ({type(_e).__name__}: {_e}); falling back to memory.")
         _redis = None
@@ -101,7 +101,12 @@ except Exception as e:
 
 @app.get("/health", response_model=Health)
 def health():
-    return Health()
+    try:
+        with engine.connect() as conn:
+            conn.execute(sa_text("SELECT 1"))
+    except Exception:
+        raise HTTPException(503, "Database unavailable")
+    return Health(database_ready=True, search_enabled=False)
 
 
 # --------------------------------------------------------------------------------------
@@ -268,35 +273,6 @@ def graph_expand(req: ExpandRequest):
 # --------------------------------------------------------------------------------------
 # Admin: Flush, Stats, Entities, Recent, Checks
 # --------------------------------------------------------------------------------------
-@app.post("/admin/flush")
-def admin_flush():
-    """
-    Wipe all ingested data (documents, entities, links). Resets memory JOBS.
-    Tries TRUNCATE CASCADE (Postgres); falls back to DELETE.
-    Also resets the vector index if available.
-    """
-    with engine.begin() as conn:
-        try:
-            conn.execute(sa_text("TRUNCATE TABLE doc_entities, documents, entities RESTART IDENTITY CASCADE;"))
-        except Exception:
-            conn.execute(sa_text("DELETE FROM doc_entities;"))
-            conn.execute(sa_text("DELETE FROM documents;"))
-            conn.execute(sa_text("DELETE FROM entities;"))
-
-    _jobs_clear_all_memory_only()
-
-    # Best-effort index reset
-    try:
-        from .search import reset_index
-        try:
-            reset_index()
-        except Exception:
-            ensure_index()
-    except Exception:
-        pass
-
-    return {"status": "ok", "flushed_at": datetime.utcnow().isoformat() + "Z"}
-
 
 @app.get("/admin/stats")
 def admin_stats():
