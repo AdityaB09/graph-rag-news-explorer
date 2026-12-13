@@ -143,6 +143,13 @@ def _ingest_single(url: str, title_hint: str | None = None, source: str = "", su
             text, content_kind = "", "feed headline only"
     elif len(text.strip()) < 100:
         raise ValueError("Article content unavailable or too short")
+    # A feed-only retry must not overwrite previously downloaded article text.
+    if content_kind != "article":
+        with SessionLocal() as session:
+            existing = session.scalars(select(Document).where(Document.url == url)).first()
+            if existing and existing.text and len(existing.text.strip()) >= 100:
+                text = existing.text
+                content_kind = "article" if (existing.source or "").endswith(" | article") else "stored content"
     source = source + " | " + content_kind
     published_at = page.get("published_at")
     if not published_at and published:
