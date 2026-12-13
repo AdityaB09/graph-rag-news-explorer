@@ -169,7 +169,7 @@ def expand_graph(seed_ids: List[str], window_days: int = 30) -> Tuple[list, list
     from sqlalchemy import or_
     since = datetime.utcnow() - timedelta(days=window_days)
     with SessionLocal() as s:
-        query = select(Document).where(or_(Document.published_at >= since, Document.published_at.is_(None)))
+        query = select(Document).where(or_(Document.published_at >= since, Document.published_at.is_(None)) if window_days == 3650 else Document.published_at >= since)
         if seed_ids:
             doc_ids, names = [], []
             for seed in seed_ids:
