@@ -165,62 +165,37 @@ def link_doc_entity(s: Session, *, doc_id: uuid.UUID, ent_id: int, relation: str
 # ---------------- Graph query ----------------
 
 def expand_graph(seed_ids: List[str], window_days: int = 30) -> Tuple[list, list]:
+    """Retrieve matching documents and their linked entities."""
+    from sqlalchemy import or_
     since = datetime.utcnow() - timedelta(days=window_days)
-    nodes: list = []
-    edges: list = []
-
     with SessionLocal() as s:
-        docs = s.scalars(
-            select(Document)
-            .where((Document.published_at.is_not(None)) & (Document.published_at >= since))
-            .order_by(desc(Document.published_at))
-            .limit(200)
-        ).all()
-
-        ents = s.execute(
-            select(Entity.id, Entity.name, Entity.type, func.count(DocEntity.id))
-            .join(DocEntity, DocEntity.ent_id == Entity.id)
-            .join(Document, Document.id == DocEntity.doc_id)
-            .where((Document.published_at.is_not(None)) & (Document.published_at >= since))
-            .group_by(Entity.id, Entity.name, Entity.type)
-            .order_by(func.count(DocEntity.id).desc())
-            .limit(300)
-        ).all()
-
-        for d in docs:
-            nodes.append({
-                "id": f"doc:{d.id}",
-                "label": (d.title or d.url)[:40] + ("…" if (d.title and len(d.title) > 40) else ""),
-                "type": "doc",
-                "url": d.url,
-                "source": d.source,
-                "published_at": d.published_at.isoformat() if d.published_at else None,
-            })
-
-        for ent_id, name, etype, cnt in ents:
-            nodes.append({
-                "id": f"ent:{name.upper()}",
-                "label": name,
-                "type": "entity",
-                "mentions": int(cnt),
-                "entity_type": etype,
-            })
-
-        pairs = s.execute(
-            select(DocEntity.doc_id, Entity.name)
-            .join(Entity, Entity.id == DocEntity.ent_id)
-            .join(Document, Document.id == DocEntity.doc_id)
-            .where((Document.published_at.is_not(None)) & (Document.published_at >= since))
-            .limit(3000)
-        ).all()
-
-        for doc_id, ent_name in pairs:
-            if not ent_name:
-                continue
-            edges.append({
-                "source": f"doc:{doc_id}",
-                "target": f"ent:{ent_name.upper()}",
-                "label": "mentions",
-            })
-
-    return nodes, edges
+        query = select(Document).where(Document.published_at >= since)
+        if seed_ids:
+            doc_ids = []
+            names = []
+            for seed in seed_ids:
+                if seed.startswith("doc:"):
+                    try:
+                        doc_ids.append(uuid.UUID(seed[4:]))
+                    except ValueError:
+                        continue
+                elif seed.startswith("ent:"):
+                    names.append(seed[4:].upper())
+            linked = select(DocEntity.doc_id).join(Entity, Entity.id == DocEntity.ent_id).where(func.upper(Entity.name).in_(names))
+            query = query.where(or_(Document.id.in_(doc_ids), Document.id.in_(linked)))
+        docs = s.scalars(query.order_by(desc(Document.published_at)).limit(60)).all()
+        nodes = [{"id": f"doc:{d.id}", "label": d.title or d.url, "type": "doc", "url": d.url, "source": d.source, "published_at": d.published_at.isoformat() if d.published_at else None} for d in docs]
+        pairs = s.execute(select(DocEntity.doc_id, Entity.name, Entity.type).join(Entity, Entity.id == DocEntity.ent_id).where(DocEntity.doc_id.in_([d.id for d in docs])).order_by(DocEntity.id).limit(600)).all()
+        entities = {}
+        edges = []
+        seen = set()
+        for doc_id, name, kind in pairs:
+            key = f"ent:{name.upper()}"
+            if key not in entities:
+                entities[key] = {"id": key, "label": name, "type": "entity", "entity_type": kind, "mentions": 0}
+            pair = (str(doc_id), key)
+            if pair not in seen:
+                seen.add(pair)
+                entities[key]["mentions"] += 1
+                edges.append({"source": f"doc:{doc_id}", "target": key, "label": "mentions"})
+        return nodes + list(entities.values()), edges
