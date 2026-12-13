@@ -1,0 +1,114 @@
+name: Live Graph-RAG acceptance
+on:
+  push:
+    branches: [production-acceptance]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser-and-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      BASE: https://graph-rag-news-explorer.vercel.app
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests==2.32.3 playwright
+      - run: python -m playwright install --with-deps chromium
+      - name: Check release and run browser and API acceptance
+        run: |
+          python - <<'PY'
+          import os, time, requests
+          from playwright.sync_api import sync_playwright
+          base = os.environ["BASE"]
+          api = base + "/engine"
+          failures = []
+          def check(name, fn):
+              try:
+                  fn()
+                  print("PASS", name, flush=True)
+              except Exception as e:
+                  failures.append(name)
+                  print("FAIL", name, str(e), flush=True)
+          def get(path):
+              r = requests.get(api + path, timeout=25)
+              r.raise_for_status()
+              return r.json()
+          def post(path, body):
+              r = requests.post(api + path, json=body, timeout=25)
+              r.raise_for_status()
+              return r.json()
+          deadline = time.monotonic() + 900
+          while time.monotonic() < deadline:
+              try:
+                  if get("/health").get("database_ready") and "RESEARCH WORKSPACE" in requests.get(base, timeout=20).text:
+                      break
+              except requests.RequestException:
+                  pass
+              time.sleep(15)
+          else:
+              raise RuntimeError("Updated frontend and verified database were not both reachable")
+          print("PASS release health")
+          def corpus():
+              docs = get("/admin/recent_docs?limit=30")["items"]
+              stats = get("/admin/stats")
+              assert stats["documents"] >= len(docs)
+              assert docs, "Corpus empty"
+              first = docs[0]
+              token = next((x for x in (first.get("title") or "").split() if len(x)>3), "")
+              if token:
+                  assert get("/search?q="+requests.utils.quote(token))["items"], "Search returned no matches"
+              graph = post("/graph/expand", {"seed_ids":["doc:"+first["id"]], "window_days":3650})
+              ids = {n["id"] for n in graph["nodes"]}
+              assert "doc:"+first["id"] in ids
+              assert all(e["source"] in ids and e["target"] in ids for e in graph["edges"])
+          check("stored documents, keyword search, seeded graph", corpus)
+          def ingest(kind, payload):
+              job = post("/ingest/"+kind, payload)["job_id"]
+              end = time.monotonic() + 210
+              while time.monotonic() < end:
+                  j = get("/jobs/"+job)
+                  if j["status"] == "error":
+                      raise RuntimeError(j.get("result",{}).get("error","job failed"))
+                  if j["status"] == "done":
+                      assert j.get("result",{}).get("ingested"), "No ingested records"
+                      return
+                  time.sleep(3)
+              raise RuntimeError("Job status did not reach terminal state")
+          check("approved article URL ingestion", lambda: ingest("url", {"url":"https://science.nasa.gov/mission/webb/"}))
+          check("approved RSS ingestion", lambda: ingest("rss", {"rss_url":"https://feeds.bbci.co.uk/news/technology/rss.xml"}))
+          check("topic ingestion", lambda: ingest("topic", {"topic":"NASA space telescope"}))
+          def browser():
+              with sync_playwright() as p:
+                  browser = p.chromium.launch()
+                  page = browser.new_page(viewport={"width":1440,"height":1000})
+                  errors = []
+                  page.on("pageerror", lambda e: errors.append(str(e)))
+                  page.goto(base, wait_until="domcontentloaded", timeout=60000)
+                  page.get_by_text("Database connected", exact=True).wait_for(timeout=60000)
+                  page.get_by_role("button", name="Explore graph").click()
+                  page.locator("svg circle").first.wait_for(timeout=40000)
+                  page.screenshot(path="desktop.png", full_page=True)
+                  assert not errors, errors
+                  page.set_viewport_size({"width":390,"height":844})
+                  page.wait_for_timeout(1000)
+                  assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "Mobile horizontal overflow"
+                  page.screenshot(path="mobile.png", full_page=True)
+                  browser.close()
+          check("Chromium desktop, graph rendering, mobile layout", browser)
+          if failures:
+              raise RuntimeError("Failed checks: "+", ".join(failures))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: graph-rag-browser-screenshots
+          path: |
+            desktop.png
+            mobile.png
+          if-no-files-found: ignore
