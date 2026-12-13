@@ -95,7 +95,7 @@ def _run_ingestion(work):
 app = FastAPI(title="Graph-RAG News Explorer (real)")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
+    allow_origins=["*"], allow_credentials=False, allow_methods=["*"], allow_headers=["*"],
 )
 
 # init DB + index
@@ -124,6 +124,9 @@ def _ingest_single(url: str, title_hint: str | None = None, source: str = "", su
     page = fetch_url(url)
     title = title_hint or page.get("title") or url
     text = page.get("text") or ""
+    if len(text.strip()) < 100 and summary:
+        from bs4 import BeautifulSoup
+        text = BeautifulSoup(summary, "html.parser").get_text(" ", strip=True)
     if len(text.strip()) < 100 and summary:
         from bs4 import BeautifulSoup
         text = BeautifulSoup(summary, "html.parser").get_text(" ", strip=True)
@@ -200,13 +203,14 @@ def ingest_topic(req: IngestTopicRequest, background_tasks: BackgroundTasks):
                 try:
                     res = _ingest_single(item["url"], item.get("title"), source=f"topic:{t.get('source_used') or 'unknown'}", summary=item.get('summary', ''), published=item.get('published', ''))
                     results.append(res)
-                    if i % 5 == 0:
+                    if True:
                         _jobs_set(job_id, "running", {"ingested_so_far": len(results)})
                 except Exception as ie:
                     print(f"[ingest] item error: {ie}")
             _jobs_set(job_id, "done" if results else "error", {
                 "error": None if results else "No usable articles retrieved",
                 "count": len(results),
+                "error": None if results else "No usable article content was retrieved",
                 "source_used": t.get("source_used"),
                 "attempts": t.get("attempts", []),
                 "ingested": results,
@@ -323,7 +327,7 @@ def admin_stats():
 
 
 @app.get("/admin/entities")
-def admin_entities(limit: int = 50):
+def admin_entities(limit: int = Query(50, ge=1, le=100)):
     with SessionLocal() as s:
         q = (
             s.query(Entity.name, func.count(DocEntity.id))
