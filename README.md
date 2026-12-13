@@ -30,7 +30,7 @@ Backend: set DATABASE_URL (required), REDIS_URL (optional), EMBED_DISABLED=1 and
 
 Frontend: set NEXT_PUBLIC_API_BASE to the backend origin. The same-origin /engine proxy forwards API requests.
 
-Local backend: install services/api/requirements.txt in a virtual environment; from services/api run `uvicorn app.main:app --port 8080`. Use a separate development PostgreSQL database. Frontend: from services/frontend run `npm ci` then `npm run dev` (set NEXT_PUBLIC_API_BASE=http://localhost:8080).
+Local backend: install services/api/requirements.txt in a virtual environment; from services/api run `uvicorn app.main:app --port 8080`. Use a separate development PostgreSQL database. Frontend: from services/frontend run `npm install` then `npm run dev` (set NEXT_PUBLIC_API_BASE=http://localhost:8080).
 
 ## API
 
