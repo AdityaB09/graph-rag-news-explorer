@@ -165,14 +165,13 @@ def link_doc_entity(s: Session, *, doc_id: uuid.UUID, ent_id: int, relation: str
 # ---------------- Graph query ----------------
 
 def expand_graph(seed_ids: List[str], window_days: int = 30) -> Tuple[list, list]:
-    """Retrieve matching documents and their linked entities."""
+    """Retrieve matching documents and only their linked entities."""
     from sqlalchemy import or_
     since = datetime.utcnow() - timedelta(days=window_days)
     with SessionLocal() as s:
         query = select(Document).where(Document.published_at >= since)
         if seed_ids:
-            doc_ids = []
-            names = []
+            doc_ids, names = [], []
             for seed in seed_ids:
                 if seed.startswith("doc:"):
                     try:
@@ -186,9 +185,7 @@ def expand_graph(seed_ids: List[str], window_days: int = 30) -> Tuple[list, list
         docs = s.scalars(query.order_by(desc(Document.published_at)).limit(60)).all()
         nodes = [{"id": f"doc:{d.id}", "label": d.title or d.url, "type": "doc", "url": d.url, "source": d.source, "published_at": d.published_at.isoformat() if d.published_at else None} for d in docs]
         pairs = s.execute(select(DocEntity.doc_id, Entity.name, Entity.type).join(Entity, Entity.id == DocEntity.ent_id).where(DocEntity.doc_id.in_([d.id for d in docs])).order_by(DocEntity.id).limit(600)).all()
-        entities = {}
-        edges = []
-        seen = set()
+        entities, edges, seen = {}, [], set()
         for doc_id, name, kind in pairs:
             key = f"ent:{name.upper()}"
             if key not in entities:
