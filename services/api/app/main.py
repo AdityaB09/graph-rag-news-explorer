@@ -43,12 +43,12 @@ if REDIS_URL:
         import redis  # ensure 'redis' is in requirements
         # Upstash "rediss://" needs SSL=True; plain "redis://" doesn't.
         use_ssl = REDIS_URL.startswith("rediss://")
-        _redis = redis.from_url(REDIS_URL, decode_responses=True, ssl=use_ssl)
+        _redis = redis.from_url(REDIS_URL, decode_responses=True, socket_connect_timeout=3, socket_timeout=3)
         _redis.ping()
         _redis_mode = "redis"
-        print("[jobs] Redis connected")")
+        print("[jobs] Redis connected")
     except Exception as _e:
-        print(f"[jobs] Redis unavailable ({type(_e).__name__}: {_e}); falling back to memory.")
+        print("[jobs] Redis unavailable; falling back to memory.")
         _redis = None
         _redis_mode = "memory"
 
@@ -117,6 +117,8 @@ def _ingest_single(url: str, title_hint: str | None = None, source: str = "") ->
     page = fetch_url(url)
     title = title_hint or page.get("title") or url
     text = page.get("text") or ""
+    if len(text.strip()) < 100:
+        raise ValueError("Article content unavailable or too short")
     published_at = page.get("published_at") or datetime.utcnow()
 
     # 1) persist/ensure doc
@@ -344,3 +346,11 @@ def admin_checks():
         "redis_ok": redis_ok,
         "time_utc": datetime.utcnow().isoformat() + "Z",
     }
+
+@app.get("/search")
+def search_documents(q: str = Query(..., min_length=2, max_length=120), limit: int = Query(20, ge=1, le=50)):
+    from sqlalchemy import or_
+    pattern = "%" + q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    with SessionLocal() as s:
+        rows = s.scalars(select(Document).where(or_(Document.title.ilike(pattern), Document.text.ilike(pattern))).order_by(desc(Document.published_at)).limit(limit)).all()
+        return {"mode": "database_keyword", "items": [{"id": str(d.id), "title": d.title, "url": d.url, "source": d.source, "published_at": d.published_at.isoformat() if d.published_at else None, "snippet": (d.text or "")[:320]} for d in rows]}
