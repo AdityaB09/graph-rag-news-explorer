@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import ipaddress
+import socket
 import re
 import urllib.parse
 from typing import Any, Dict, List, Tuple, Optional
@@ -39,16 +41,40 @@ def _clean(s: Optional[str]) -> str:
     return s.strip()
 
 
+def _validate_url(url: str) -> None:
+    """Restrict public ingestion to approved news sources and public addresses."""
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    allowed = {"news.google.com", "www.bing.com", "bing.com", "bbc.com", "bbc.co.uk", "reuters.com", "apnews.com", "nasa.gov", "science.nasa.gov", "esa.int", "theguardian.com", "techcrunch.com", "arstechnica.com", "npr.org"}
+    allowed.update(x.strip().lower() for x in os.getenv("NEWS_ALLOWED_HOSTS", "").split(",") if x.strip())
+    if parsed.scheme != "https" or parsed.username or parsed.password or parsed.port not in (None, 443):
+        raise ValueError("Only HTTPS news URLs are accepted")
+    if not any(host == x or host.endswith("." + x) for x in allowed):
+        raise ValueError("News source is not on the approved host list")
+    if not all(ipaddress.ip_address(info[4][0]).is_global for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)):
+        raise ValueError("Non-public destination rejected")
+
+
 def _http_get(url: str, rss: bool = False) -> requests.Response:
     headers = dict(_DEFAULT_RSS_HEADERS if rss else _DEFAULT_HTML_HEADERS)
-    r = requests.get(
-        url,
-        headers=headers,
-        timeout=DEFAULT_TIMEOUT,
-        allow_redirects=True,
-    )
-    r.raise_for_status()
-    return r
+    for _ in range(5):
+        _validate_url(url)
+        with requests.get(url, headers=headers, timeout=(5, min(DEFAULT_TIMEOUT, 15)), allow_redirects=False, stream=True) as r:
+            if r.is_redirect:
+                url = urllib.parse.urljoin(url, r.headers["Location"])
+                continue
+            r.raise_for_status()
+            chunks = []
+            size = 0
+            for chunk in r.iter_content(65536):
+                size += len(chunk)
+                if size > 2_000_000:
+                    raise ValueError("Response exceeds size limit")
+                chunks.append(chunk)
+            r._content = b"".join(chunks)
+            r._content_consumed = True
+            return r
+    raise ValueError("Too many redirects")
 
 
 def _extract_text(html: str) -> str:
@@ -117,12 +143,7 @@ def fetch_rss(rss_url: str) -> Tuple[List[Dict[str, Any]], str]:
     except Exception as ex:
         print(f"[crawler] fetch_rss via requests FAILED {rss_url}: {ex}")
 
-    try:
-        items = _parse_rss(rss_url)  # feedparser fetch
-        return items, f"feedparser-fetch ok [{len(items)}]"
-    except Exception as ex:
-        print(f"[crawler] feedparser-fetch FAILED {rss_url}: {ex}")
-        return [], f"both failed: {type(ex).__name__}"
+    return [], "Feed unavailable or source not approved"
 
 
 # -------------------- news source builders --------------------
