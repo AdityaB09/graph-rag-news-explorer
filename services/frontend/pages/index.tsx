@@ -161,8 +161,10 @@ function RecentDocsPanel({ limit = 50 }: { limit?: number }) {
 
 export default function HomePage() {
   const [health, setHealth] = useState<"ok" | "down" | "loading">("loading");
+  const [connecting,setConnecting]=useState(false);
+  const [revision,setRevision]=useState(0);
   const [searchEnabled, setSearchEnabled] = useState<boolean | null>(null);
-  const [expandData, setExpandData] = useState<{ nodes?: any[]; edges?: any[] } | null>(null);
+  const [expandData, setExpandData] = useState<{ nodes: any[]; edges: any[] } | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -192,6 +194,29 @@ export default function HomePage() {
     })();
   }, []);
 
+  async function connectEngine(){
+    if(connecting)return;
+    setConnecting(true);
+    const deadline=Date.now()+120000;
+    try{
+      while(Date.now()<deadline){
+        const c=new AbortController();
+        const timer=setTimeout(()=>c.abort(),15000);
+        try{
+          const r=await fetch(API+"/health",{cache:"no-store",signal:c.signal});
+          if(!r.ok)throw Error("Not ready");
+          const j=await r.json();
+          if(j.status!=="ok")throw Error("Not ready");
+          setHealth("ok");
+          setSearchEnabled(!["1","true"].includes((process.env.NEXT_PUBLIC_SEARCH_DISABLED||"").toLowerCase())&&j.search_enabled!==false);
+          setRevision(v=>v+1);return;
+        }catch{await new Promise(r=>setTimeout(r,3000))}
+        finally{clearTimeout(timer)}
+      }
+      setHealth("down");
+    }finally{setConnecting(false)}
+  }
+
   return (
     <div
       style={{
@@ -200,6 +225,7 @@ export default function HomePage() {
           "Inter, system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica, Arial",
       }}
     >
+      <section style={{padding:16,border:"1px solid #c5d4cb",borderRadius:10,marginBottom:16,display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,background:"#edf5ef"}}><strong role="status">{connecting?"Connecting to analysis engine…":health==="ok"?"Analysis engine connected":"Analysis engine"}</strong>{health!=="ok"&&<button style={btnPrimary} disabled={connecting} onClick={connectEngine}>{connecting?"Connecting…":"Start engine"}</button>}</section>
       <div style={{ marginBottom: 8 }}>
         <b>API:</b>{" "}
         <span style={{ color: health === "ok" ? "#0a7a0a" : "#b00020" }}>
@@ -217,7 +243,7 @@ export default function HomePage() {
         {/* LEFT column */}
         <div style={{ display: "grid", gridTemplateRows: "auto auto 1fr", gap: 16 }}>
           <IngestPanel apiBase={API} />
-          <AdminPanel />
+          {/* Administrative controls are not exposed in the public dashboard. */}
           <div style={{ border: "1px solid #eee", borderRadius: 8, padding: 16, minHeight: 420 }}>
             <GraphVis apiBase={API} data={expandData} />
           </div>
@@ -228,7 +254,7 @@ export default function HomePage() {
           {/* When search is disabled (e.g., OpenSearch missing in prod), show recent docs instead of the expand UI */}
           {searchEnabled === false ? (
             <>
-              <RecentDocsPanel limit={50} />
+              <RecentDocsPanel key={revision} limit={50} />
               <div style={{ border: "1px solid #eee", borderRadius: 8, padding: 16 }}>
                 <div style={{ color: "#666" }}>
                   Graph (expand/summary) requires search to be enabled. Showing recent docs instead.
