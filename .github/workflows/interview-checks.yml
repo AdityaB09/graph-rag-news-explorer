@@ -1,0 +1,50 @@
+name: Interview checks
+on:
+  push:
+    branches: [interview-readiness, master]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: graph_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://test:test@127.0.0.1:5432/graph_test
+      GRAPH_RAG_TEST_DB: "1"
+      EMBED_DISABLED: "1"
+      INDEX_DISABLED: "1"
+    defaults:
+      run:
+        working-directory: services/api
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python -m pip install fastapi==0.115.0 httpx==0.27.2 sqlalchemy==2.0.35 psycopg2-binary==2.9.9 requests==2.32.3 feedparser==6.0.11 beautifulsoup4==4.12.3
+      - run: python -m compileall -q app
+      - run: python -m unittest discover -s tests -v
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/frontend
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: npm ci
+      - run: npm run build
