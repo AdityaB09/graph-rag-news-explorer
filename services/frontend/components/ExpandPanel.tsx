@@ -1,5 +1,5 @@
 // components/ExpandPanel.tsx
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 
 type Props = { apiBase: string; onResult?: (r: { nodes: any[]; edges: any[] }) => void };
 
@@ -14,12 +14,14 @@ const btnPrimary: React.CSSProperties = {
 };
 
 export default function ExpandPanel({ apiBase, onResult }: Props) {
-  const [seeds, setSeeds] = useState("ent:TATA,ent:FOX,ent:APPLE,ent:INDIA");
+  const [seeds, setSeeds] = useState("");
   const [days, setDays] = useState(365);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ nodes: any[]; edges: any[] } | null>(null);
 
+  const [entities, setEntities] = useState<{id:string;label:string}[]>([]);
+  useEffect(() => { fetch(`${apiBase}/admin/entities?limit=40`).then(r => r.ok ? r.json() : Promise.reject()).then(j => setEntities(j.entities || [])).catch(() => {}); }, [apiBase]);
   const run = async () => {
     setLoading(true);
     setError(null);
@@ -49,7 +51,9 @@ export default function ExpandPanel({ apiBase, onResult }: Props) {
     <div style={{ border: "1px solid #eee", borderRadius: 8, padding: 16 }}>
       <h2 style={{ marginTop: 0 }}>Expand Graph</h2>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 8, alignItems: "center" }}>
+      <p style={{color:"#64748b"}}>Choose a stored entity, enter seed IDs, or leave blank to browse recent coverage.</p>
+      <select aria-label="Choose entity" value="" onChange={e => setSeeds(e.target.value)} style={{maxWidth:"100%",marginBottom:8}}><option value="">Choose an entity</option>{entities.map(e => <option key={e.id} value={e.id}>{e.label}</option>)}</select>
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", gap: 8, alignItems: "center" }}>
         <input
           value={seeds}
           onChange={(e) => setSeeds(e.target.value)}
@@ -95,7 +99,7 @@ export default function ExpandPanel({ apiBase, onResult }: Props) {
             whiteSpace: "pre",
           }}
         >
-          {JSON.stringify(result, null, 2)}
+          {result.nodes.length ? `${result.nodes.length} matching nodes. Explore them on the graph.` : "No matches. Try another entity or date range."}
         </div>
       )}
     </div>
