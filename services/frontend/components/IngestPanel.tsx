@@ -1,95 +1,49 @@
-// /services/ui/src/IngestPanel.tsx
-import React, { useState } from "react";
-
-type Props = { apiBase: string; onComplete?: () => void; disabled?: boolean };
-
-async function submitJob(apiBase: string, path: string, body: any) {
-  const r = await fetch(`${apiBase}${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return (await r.json()) as { job_id: string };
+import React, { useState, useRef, useEffect } from "react";
+type Props = { apiBase: string; ready?: boolean; onComplete?: () => void };
+type Kind = "topic" | "rss" | "url";
+const samples = {topic:"AI semiconductor manufacturing",rss:"https://feeds.bbci.co.uk/news/technology/rss.xml",url:"https://science.nasa.gov/mission/webb/"};
+export default function IngestPanel({apiBase, ready=true, onComplete}: Props) {
+ const [kind,setKind]=useState<Kind>("topic");
+ const [value,setValue]=useState(samples.topic);
+ const [status,setStatus]=useState("");
+ const [busy,setBusy]=useState(false);
+ const [failed,setFailed]=useState(false);
+ const active=useRef<AbortController|null>(null);
+ useEffect(()=>()=>active.current?.abort(),[]);
+ async function run(){
+   if(active.current || !ready || !value.trim())return;
+   const c=new AbortController(); active.current=c;
+   const timer=setTimeout(()=>c.abort(),180000);
+   setBusy(true);setFailed(false);setStatus("Submitting ingestion job…");
+   try{
+     const response=await fetch(apiBase+"/ingest/"+kind,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[kind==="rss"?"rss_url":kind]:value.trim()}),signal:c.signal});
+     if(!response.ok)throw Error("Submission failed (HTTP "+response.status+")");
+     const {job_id}=await response.json();
+     if(!job_id)throw Error("No job identifier returned");
+     while(!c.signal.aborted){
+       const r=await fetch(apiBase+"/jobs/"+encodeURIComponent(job_id),{cache:"no-store",signal:c.signal});
+       if(!r.ok)throw Error("Job status unavailable (HTTP "+r.status+")");
+       const job=await r.json();
+       if(job.status==="error")throw Error(job.result?.error||"Ingestion failed");
+       if(job.status==="done"){
+         const count=job.result?.ingested?.length??0;
+         if(!count)throw Error("No usable articles retrieved");
+         setStatus("Completed · "+count+" article(s) processed");onComplete?.();return;
+       }
+       setStatus(job.status==="queued"?"Queued · retrieving sources…":"Processing · "+(job.result?.ingested_so_far??0)+" articles saved");
+       await new Promise(resolve=>setTimeout(resolve,2000));
+     }
+     throw Error("Polling stopped");
+   }catch(e:any){setFailed(true);setStatus(c.signal.aborted?"Status check stopped or timed out. The server job may still be running.":e.message||"Ingestion failed");}
+   finally{clearTimeout(timer);active.current=null;setBusy(false);}
+ }
+ return <section className="panel">
+   <h2>Ingest news</h2><p className="muted">Collect articles and extract document–entity mentions.</p>
+   <div className="tabs">{(["topic","rss","url"] as Kind[]).map(k=><button key={k} className={kind===k?"selected":""} disabled={busy} onClick={()=>{setKind(k);setValue(samples[k]);setStatus("");}}>{k==="topic"?"Topic":k==="rss"?"RSS feed":"Article URL"}</button>)}</div>
+   <label htmlFor="ingest-input">{kind==="topic"?"News topic":kind==="rss"?"Approved RSS feed":"Approved article URL"}</label>
+   <input id="ingest-input" value={value} onChange={e=>setValue(e.target.value)} disabled={busy}/>
+   <div className="actions"><button className="primary" disabled={!ready||busy||!value.trim()} onClick={run}>{busy?"Processing…":"Start ingestion"}</button>{busy&&<button onClick={()=>active.current?.abort()}>Stop polling</button>}</div>
+   <p className="muted">Public demo: approved HTTPS publishers only; up to five feed items per job.</p>
+   {status&&<p role="status" className={failed?"error":"notice"}>{status}</p>}
+ </section>
 }
-
-async function pollJob(apiBase: string, jobId: string) {
-  const deadline = Date.now() + 180000;
-  while (Date.now() < deadline) {
-    const r = await fetch(`${apiBase}/jobs/${jobId}`);
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const j = await r.json();
-    if (j.status === "done" || j.status === "error") return j;
-    await new Promise((res) => setTimeout(res, 1000));
-  }
-  throw new Error("Job is still processing or unavailable; check again later");
-}
-
-export default function IngestPanel({ apiBase, onComplete, disabled }: Props) {
-  const [topic, setTopic] = useState<string>("apple supply chain");
-  const [rss, setRss] = useState<string>("https://news.google.com/rss/search?q=india%20manufacturing");
-  const [url, setUrl] = useState<string>("");
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<string>("");
-
-  const run = async (kind: "topic" | "rss" | "url") => {
-    if (busy || disabled) return;
-    setBusy(true);
-    try {
-      setStatus("Submitting ingestion job…");
-      const payload =
-        kind === "topic"
-          ? { topic }
-          : kind === "rss"
-          ? { rss_url: rss }
-          : { url };
-      const path =
-        kind === "topic" ? "/ingest/topic" : kind === "rss" ? "/ingest/rss" : "/ingest/url";
-
-      const { job_id } = await submitJob(apiBase, path, payload);
-      setStatus("Processing articles…");
-      const result = await pollJob(apiBase, job_id);
-      if (result.status === "done") {
-        setStatus(`Completed: ${result?.result?.ingested?.length ?? 0} articles saved`);
-        onComplete?.();
-      } else {
-        setStatus(`error: ${result?.result?.error ?? "unknown"}`);
-      }
-    } catch (e: any) {
-      setStatus(`error: ${e?.message || "request failed"}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div style={{ border: "1px solid #eee", borderRadius: 8, padding: 16 }}>
-      <h2 style={{ marginTop: 0 }}>Ingest News</h2>
-
-      <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 8, alignItems: "center" }}>
-        <input aria-label="News topic" value={topic} onChange={(e) => setTopic(e.target.value)} />
-        <button disabled={busy || disabled} onClick={() => run("topic")} style={btnPrimary}>Fetch Topic</button>
-
-        <input aria-label="RSS feed" value={rss} onChange={(e) => setRss(e.target.value)} />
-        <button disabled={busy || disabled} onClick={() => run("rss")} style={btnPrimary}>Fetch RSS</button>
-
-        <input placeholder="https://… approved news source" aria-label="Article URL" value={url} onChange={(e) => setUrl(e.target.value)} />
-        <button disabled={busy || disabled} onClick={() => run("url")} style={btnPrimary}>Fetch URL</button>
-      </div>
-
-      <div role="status" style={{ marginTop: 12, color: status.startsWith("error") ? "#b00020" : "#555" }}>
-        {status ? `Status: ${status}` : null}
-      </div>
-    </div>
-  );
-}
-
-const btnPrimary: React.CSSProperties = {
-  appearance: "none",
-  border: "1px solid #2f6df6",
-  background: "#2f6df6",
-  color: "#fff",
-  borderRadius: 6,
-  padding: "8px 12px",
-  cursor: "pointer",
-};
