@@ -1,1 +1,6 @@
-export default { reactStrictMode: true };
+const backend=(process.env.NEXT_PUBLIC_API_BASE || process.env.NEXT_PUBLIC_API_URL || "https://graph-rag-news-explorer.onrender.com").replace(/\/+$/, "");
+const routes=["health","graph/expand","ingest/topic","ingest/rss","ingest/url","jobs/:id","admin/recent_docs"];
+export default {
+ reactStrictMode:true,
+ async rewrites(){return routes.map(path=>({source:"/engine/"+path,destination:backend+"/"+path}));}
+};

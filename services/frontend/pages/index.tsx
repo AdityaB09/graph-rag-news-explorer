@@ -9,13 +9,6 @@ const GraphVis = dynamic(() => import("../components/GraphVis"), { ssr: false })
 const GraphSummary = dynamic(() => import("../components/GraphSummary"), { ssr: false });
 
 type Health = { status: "ok"; search_enabled?: boolean };
-type AdminStats = {
-  status: "ok";
-  documents: number;
-  entities: number;
-  doc_entities: number;
-  flushed_at?: string;
-};
 type RecentDoc = {
   id: string;
   title: string;
@@ -24,10 +17,8 @@ type RecentDoc = {
   published_at: string | null;
 };
 
-const API =
-  process.env.NEXT_PUBLIC_API_BASE ||
-  process.env.NEXT_PUBLIC_API_URL ||
-  "http://localhost:8080";
+const BACKEND = (process.env.NEXT_PUBLIC_API_BASE || process.env.NEXT_PUBLIC_API_URL || "https://graph-rag-news-explorer.onrender.com").replace(/\/+$/, "");
+const API = "/engine";
 
 const btn: React.CSSProperties = {
   appearance: "none",
@@ -43,74 +34,6 @@ const btnPrimary: React.CSSProperties = {
   color: "#fff",
   borderColor: "#2f6df6",
 };
-
-function AdminPanel() {
-  const [stats, setStats] = useState<AdminStats | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [flushing, setFlushing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const loadStats = async () => {
-    setError(null);
-    setLoading(true);
-    try {
-      const r = await fetch(`${API}/admin/stats`, { cache: "no-store" });
-      if (!r.ok) throw new Error(`Stats error: ${r.status}`);
-      setStats(await r.json());
-    } catch (e: any) {
-      setError(e?.message || "Failed to fetch stats");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const flush = async () => {
-    setError(null);
-    setFlushing(true);
-    try {
-      const r = await fetch(`${API}/admin/flush`, { method: "POST" });
-      if (!r.ok) throw new Error(`Flush error: ${r.status}`);
-      await r.json();
-      await loadStats();
-    } catch (e: any) {
-      setError(e?.message || "Failed to flush");
-    } finally {
-      setFlushing(false);
-    }
-  };
-
-  useEffect(() => {
-    loadStats();
-  }, []);
-
-  return (
-    <div style={{ border: "1px solid #eee", borderRadius: 8, padding: 16, marginTop: 16 }}>
-      <h2 style={{ marginTop: 0 }}>Admin</h2>
-      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <button onClick={loadStats} disabled={loading || flushing} style={btn}>
-          {loading ? "Refreshing…" : "Refresh Stats"}
-        </button>
-        <button onClick={flush} disabled={loading || flushing} style={btnPrimary}>
-          {flushing ? "Flushing…" : "Flush DB"}
-        </button>
-        {error && <span style={{ color: "#b00020" }}>Error: {error}</span>}
-      </div>
-
-      <div style={{ marginTop: 12, fontFamily: "monospace", whiteSpace: "pre-wrap" }}>
-        {stats ? (
-          <>
-            <div>documents: {stats.documents}</div>
-            <div>entities: {stats.entities}</div>
-            <div>doc_entities: {stats.doc_entities}</div>
-            <div>flushed_at: {stats.flushed_at || "—"}</div>
-          </>
-        ) : (
-          <div>Loading…</div>
-        )}
-      </div>
-    </div>
-  );
-}
 
 function RecentDocsPanel({ limit = 50 }: { limit?: number }) {
   const [items, setItems] = useState<RecentDoc[]>([]);
@@ -185,7 +108,7 @@ export default function HomePage() {
           setSearchEnabled(json.search_enabled);
         } else {
           // default to true locally, false on serverless if you prefer:
-          setSearchEnabled(true);
+          setSearchEnabled(false);
         }
       } catch {
         setHealth("down");
@@ -208,7 +131,7 @@ export default function HomePage() {
           const j=await r.json();
           if(j.status!=="ok")throw Error("Not ready");
           setHealth("ok");
-          setSearchEnabled(!["1","true"].includes((process.env.NEXT_PUBLIC_SEARCH_DISABLED||"").toLowerCase())&&j.search_enabled!==false);
+          setSearchEnabled(!["1","true"].includes((process.env.NEXT_PUBLIC_SEARCH_DISABLED||"").toLowerCase())&&j.search_enabled===true);
           setRevision(v=>v+1);return;
         }catch{await new Promise(r=>setTimeout(r,3000))}
         finally{clearTimeout(timer)}
@@ -225,7 +148,7 @@ export default function HomePage() {
           "Inter, system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica, Arial",
       }}
     >
-      <section style={{padding:16,border:"1px solid #c5d4cb",borderRadius:10,marginBottom:16,display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,background:"#edf5ef"}}><strong role="status">{connecting?"Connecting to analysis engine…":health==="ok"?"Analysis engine connected":"Analysis engine"}</strong><a href={API.replace(/\/+$/,"")+"/health"} target="_blank" rel="noopener noreferrer" style={{color:"#14532d",textDecoration:"underline"}}>Open backend ↗</a>{health!=="ok"&&<button style={btnPrimary} disabled={connecting} onClick={connectEngine}>{connecting?"Connecting…":"Start backend"}</button>}</section>
+      <section style={{padding:16,border:"1px solid #c5d4cb",borderRadius:10,marginBottom:16,display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,background:"#edf5ef"}}><strong role="status">{connecting?"Connecting to analysis engine…":health==="ok"?"Analysis engine connected":"Analysis engine"}</strong><a href={BACKEND+"/health"} target="_blank" rel="noopener noreferrer" style={{color:"#14532d",textDecoration:"underline"}}>Open backend ↗</a>{health!=="ok"&&<button style={btnPrimary} disabled={connecting} onClick={connectEngine}>{connecting?"Connecting…":"Start backend"}</button>}</section>
       <div style={{ marginBottom: 8 }}>
         <b>API:</b>{" "}
         <span style={{ color: health === "ok" ? "#0a7a0a" : "#b00020" }}>
@@ -252,18 +175,19 @@ export default function HomePage() {
         {/* RIGHT column */}
         <div style={{ display: "grid", gridTemplateRows: "auto auto", gap: 16 }}>
           {/* When search is disabled (e.g., OpenSearch missing in prod), show recent docs instead of the expand UI */}
-          {searchEnabled === false ? (
+          {health !== "ok" ? (
             <>
               <RecentDocsPanel key={revision} limit={50} />
               <div style={{ border: "1px solid #eee", borderRadius: 8, padding: 16 }}>
                 <div style={{ color: "#666" }}>
-                  Graph (expand/summary) requires search to be enabled. Showing recent docs instead.
+                  Connect the backend to explore the graph.
                 </div>
               </div>
             </>
           ) : (
             <>
-              <ExpandPanel apiBase={API} onResult={setExpandData} />
+              <ExpandPanel apiBase={API} onResult={result=>setExpandData({nodes:(result.nodes||[]).map((n:any)=>({...n,type:n.type==="ent"?"entity":n.type})),edges:result.edges||[]})} />
+              <RecentDocsPanel key={revision} limit={50} />
               <div style={{ border: "1px solid #eee", borderRadius: 8, padding: 16 }}>
                 <GraphSummary data={expandData} />
               </div>
