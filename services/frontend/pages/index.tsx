@@ -1,211 +1,57 @@
-// pages/index.tsx
-import React, { useEffect, useState } from "react";
+import React,{useEffect,useState,useRef,useCallback} from "react";
 import dynamic from "next/dynamic";
-
-// Client-only components
-const IngestPanel = dynamic(() => import("../components/IngestPanel"), { ssr: false });
-const ExpandPanel = dynamic(() => import("../components/ExpandPanel"), { ssr: false });
-const GraphVis = dynamic(() => import("../components/GraphVis"), { ssr: false });
-const GraphSummary = dynamic(() => import("../components/GraphSummary"), { ssr: false });
-
-type Health = { status: "ok"; search_enabled?: boolean; database_ready?: boolean };
-type RecentDoc = {
-  id: string;
-  title: string;
-  url: string;
-  source: string;
-  published_at: string | null;
-};
-
-const BACKEND = (process.env.NEXT_PUBLIC_API_BASE || process.env.NEXT_PUBLIC_API_URL || "https://graph-rag-news-explorer.onrender.com").replace(/\/+$/, "");
-const API = "/engine";
-
-const btn: React.CSSProperties = {
-  appearance: "none",
-  border: "1px solid #ddd",
-  background: "#fff",
-  borderRadius: 6,
-  padding: "8px 12px",
-  cursor: "pointer",
-};
-const btnPrimary: React.CSSProperties = {
-  ...btn,
-  background: "#2f6df6",
-  color: "#fff",
-  borderColor: "#2f6df6",
-};
-
-function RecentDocsPanel({ limit = 50 }: { limit?: number }) {
-  const [items, setItems] = useState<RecentDoc[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [err, setErr] = useState<string | null>(null);
-
-  useEffect(() => {
-    (async () => {
-      setLoading(true);
-      setErr(null);
-      try {
-        const r = await fetch(`${API}/admin/recent_docs?limit=${limit}`, { cache: "no-store" });
-        if (!r.ok) throw new Error(`recent_docs error: ${r.status}`);
-        const json = await r.json();
-        setItems(Array.isArray(json?.items) ? json.items : []);
-      } catch (e: any) {
-        setErr(e?.message || "Failed to load recent docs");
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, [limit]);
-
-  return (
-    <div style={{ border: "1px solid #eee", borderRadius: 8, padding: 16 }}>
-      <h2 style={{ marginTop: 0 }}>Recent Documents</h2>
-      {loading && <div>Loading…</div>}
-      {err && <div style={{ color: "#b00020" }}>Error: {err}</div>}
-      {!loading && !err && (
-        <ul style={{ margin: 0, paddingLeft: 18 }}>
-          {items.map((d) => (
-            <li key={d.id} style={{ marginBottom: 8 }}>
-              <a href={d.url} target="_blank" rel="noreferrer">
-                {d.title || d.url}
-              </a>{" "}
-              <small style={{ color: "#666" }}>
-                — {d.source || "unknown"}
-                {d.published_at ? ` · ${new Date(d.published_at).toLocaleString()}` : ""}
-              </small>
-            </li>
-          ))}
-          {items.length === 0 && <li>No documents yet.</li>}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-export default function HomePage() {
-  const [health, setHealth] = useState<"ok" | "down" | "loading">("loading");
-  const [connecting,setConnecting]=useState(false);
-  const [revision,setRevision]=useState(0);
-  const [searchEnabled, setSearchEnabled] = useState<boolean | null>(null);
-  const [query,setQuery]=useState("");
-  const [hits,setHits]=useState<RecentDoc[]>([]);
-  const [searchState,setSearchState]=useState("");
-  async function search(){
-    if(query.trim().length<2)return;
-    setSearchState("Searching…");
-    try{
-      const r=await fetch(API+"/search?q="+encodeURIComponent(query.trim()),{signal:AbortSignal.timeout(15000)});
-      if(!r.ok)throw Error("Search unavailable");
-      const j=await r.json();setHits(j.items||[]);setSearchState(j.items?.length?j.items.length+" matching documents":"No matching documents");
-    }catch{setHits([]);setSearchState("Search failed. Retry after connecting the backend.")}
-  }
-  const [expandData, setExpandData] = useState<{ nodes: any[]; edges: any[] } | null>(null);
-
-  useEffect(() => {
-    let mounted=true;
-    const probe=async()=>{
-      if(connecting)return;
-      const c=new AbortController(),timer=setTimeout(()=>c.abort(),12000);
-      try{
-        const r=await fetch(API+"/health",{cache:"no-store",signal:c.signal});
-        if(!r.ok)throw Error("Not ready");
-        const j=(await r.json()) as Health;
-        if(j.status!=="ok")throw Error("Not ready");
-        if(mounted){
-          setHealth("ok");
-          setSearchEnabled(!["1","true"].includes((process.env.NEXT_PUBLIC_SEARCH_DISABLED||"").toLowerCase())&&j.search_enabled===true);
-        }
-      }catch{if(mounted){setHealth("down");setSearchEnabled(false)}}
-      finally{clearTimeout(timer)}
-    };
-    void probe();
-    const focus=()=>void probe();
-    window.addEventListener("focus",focus);
-    return()=>{mounted=false;window.removeEventListener("focus",focus)};
-  }, [connecting]);
-
-  async function connectEngine(){
-    if(connecting)return;
-    setConnecting(true);
-    const deadline=Date.now()+120000;
-    try{
-      while(Date.now()<deadline){
-        const c=new AbortController();
-        const timer=setTimeout(()=>c.abort(),15000);
-        try{
-          const r=await fetch(API+"/health",{cache:"no-store",signal:c.signal});
-          if(!r.ok)throw Error("Not ready");
-          const j=await r.json();
-          if(j.status!=="ok")throw Error("Not ready");
-          setHealth("ok");
-          setSearchEnabled(!["1","true"].includes((process.env.NEXT_PUBLIC_SEARCH_DISABLED||"").toLowerCase())&&j.search_enabled===true);
-          setRevision(v=>v+1);return;
-        }catch{await new Promise(r=>setTimeout(r,3000))}
-        finally{clearTimeout(timer)}
-      }
-      setHealth("down");
-    }finally{setConnecting(false)}
-  }
-
-  return (
-    <div
-      style={{
-        padding: 20, maxWidth: 1440, margin: "0 auto", color:"#172b4d", background:"#f5f7fb", minHeight:"100vh",
-        fontFamily:
-          "Inter, system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica, Arial",
-      }}
-    >
-      <header style={{marginBottom:24}}><small style={{fontWeight:700,letterSpacing:2,color:"#2563eb"}}>NEWS INTELLIGENCE / RESEARCH WORKSPACE</small><h1 style={{fontSize:"clamp(28px,4vw,44px)",margin:"8px 0"}}>Graph-RAG News Explorer</h1><p style={{color:"#536780",maxWidth:720}}>Collect public news, retrieve connected entities and inspect the evidence behind shared coverage.</p></header>
-      <section style={{padding:16,border:"1px solid #e5e7eb",borderRadius:10,marginBottom:16,display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,background:"#f8fafc"}}><strong role="status">{connecting?"Starting backend…":health==="ok"?"Backend connected":health==="loading"?"Checking backend…":"Backend unavailable"}</strong><a href={BACKEND+"/health"} target="_blank" rel="noopener noreferrer" style={{color:"#2f6df6",textDecoration:"underline"}}>Open backend ↗</a>{health!=="ok"&&<button style={btnPrimary} disabled={connecting} onClick={connectEngine}>{connecting?"Connecting…":"Start backend"}</button>}</section>
-      <div style={{ marginBottom: 8 }}>
-        <b>API:</b>{" "}
-        <span style={{ color: health === "ok" ? "#0a7a0a" : "#b00020" }}>
-          {health === "loading" ? "checking..." : health}
-        </span>
-        {" · "}
-        <b>Graph engine:</b>{" "}
-        <span style={{ color: health === "ok" ? "#0a7a0a" : "#666" }}>
-          {health === "ok" ? "available" : health === "loading" ? "checking..." : "connect to start"}
-        </span>
-        <span> · Indexed search: {searchEnabled === true ? "available" : "not configured"}</span>
-      </div>
-
-      <section style={{background:"white",border:"1px solid #e2e8f0",borderRadius:12,padding:16,marginBottom:20}}><h2 style={{marginTop:0}}>Search stored news</h2><form onSubmit={e=>{e.preventDefault();void search()}} style={{display:"flex",gap:8,flexWrap:"wrap"}}><input aria-label="Search stored news" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search article titles or text" style={{flex:"1 1 200px",padding:10}}/><button style={btnPrimary} disabled={health!=="ok"||searchState==="Searching…"}>Search</button></form><p role="status">{searchState}</p>{hits.map(d=><article key={d.id} style={{padding:"8px 0"}}><a href={d.url} target="_blank" rel="noreferrer">{d.title||d.url}</a><button style={{...btn,marginLeft:8}} onClick={async()=>{try{const r=await fetch(API+"/graph/expand",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({seed_ids:["doc:"+d.id],window_days:3650}),signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error();setExpandData(await r.json())}catch{setSearchState("Graph retrieval failed")}}}>Explore graph</button></article>)}</section>
-      {/* Two columns: LEFT = ingest + admin + GRAPH ; RIGHT = expand + summary (or recent docs fallback) */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 460px), 1fr))", gap: 24 }}>
-        {/* LEFT column */}
-        <div style={{ display: "grid", gridTemplateRows: "auto 1fr", gap: 16 }}>
-          <IngestPanel apiBase={API} disabled={health!=="ok"} onComplete={()=>setRevision(v=>v+1)} />
-          {/* Administrative controls are not exposed in the public dashboard. */}
-          <div style={{ border: "1px solid #eee", borderRadius: 8, padding: 16, minHeight: 420 }}>
-            <h2 style={{marginTop:0}}>Knowledge graph</h2><small>Blue: documents · Cyan: entities · Scroll to zoom, drag to explore</small>{!expandData?.nodes.length&&<p style={{color:"#64748b"}}>Choose a stored entity or article to explore its connections.</p>}<GraphVis apiBase={API} data={expandData} />
-          </div>
-        </div>
-
-        {/* RIGHT column */}
-        <div style={{ display: "grid", gridTemplateRows: "auto auto", gap: 16 }}>
-          {/* When search is disabled (e.g., OpenSearch missing in prod), show recent docs instead of the expand UI */}
-          {health !== "ok" ? (
-            <>
-              <RecentDocsPanel key={revision} limit={50} />
-              <div style={{ border: "1px solid #eee", borderRadius: 8, padding: 16 }}>
-                <div style={{ color: "#666" }}>
-                  Connect the backend to explore the graph.
-                </div>
-              </div>
-            </>
-          ) : (
-            <>
-              <ExpandPanel apiBase={API} onResult={result=>setExpandData({nodes:(result.nodes||[]).map((n:any)=>({...n,type:n.type==="ent"?"entity":n.type})),edges:result.edges||[]})} />
-              <RecentDocsPanel key={revision} limit={50} />
-              <div style={{ border: "1px solid #eee", borderRadius: 8, padding: 16 }}>
-                <GraphSummary data={expandData} />
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-      <style jsx global>{`body {margin:0;background:#f5f7fb} *{box-sizing:border-box} input,select{min-width:0;max-width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px} button:disabled{opacity:.55;cursor:not-allowed!important} a{color:#2563eb;overflow-wrap:anywhere} section{flex-wrap:wrap}`}</style>
-    </div>
-  );
+import Head from "next/head";
+import IngestPanel from "../components/IngestPanel";
+import ExpandPanel from "../components/ExpandPanel";
+import GraphSummary from "../components/GraphSummary";
+const GraphVis=dynamic(()=>import("../components/GraphVis"),{ssr:false});
+const API="/engine";
+const BACKEND=(process.env.NEXT_PUBLIC_API_BASE||process.env.NEXT_PUBLIC_API_URL||"https://graph-rag-news-explorer.onrender.com").replace(/\/+$/,"");
+type Doc={id:string;title:string;url:string;source?:string;published_at?:string;snippet?:string};
+type Graph={nodes:any[];edges:any[]};
+async function get(path:string,signal:AbortSignal){const r=await fetch(API+path,{cache:"no-store",signal});if(!r.ok)throw Error("HTTP "+r.status);return r.json()}
+function safeUrl(value:string){try{const u=new URL(value);return u.protocol==="https:"||u.protocol==="http:"?u.href:undefined}catch{return undefined}}
+export default function HomePage(){
+ const [health,setHealth]=useState<"checking"|"ready"|"down">("checking");
+ const [starting,setStarting]=useState(false);
+ const [revision,setRevision]=useState(0);
+ const [stats,setStats]=useState<any>(null);
+ const [docs,setDocs]=useState<Doc[]>([]);
+ const [graph,setGraph]=useState<Graph|null>(null);
+ const [selectedDoc,setSelectedDoc]=useState<string>();
+ const [query,setQuery]=useState("");
+ const [searching,setSearching]=useState(false);
+ const [results,setResults]=useState<Doc[]|null>(null);
+ const [error,setError]=useState("");
+ const probeActive=useRef(false);
+ const probe=useCallback(async(retry=false)=>{
+   if(probeActive.current)return;probeActive.current=true;
+   setStarting(retry);
+   try{
+     const deadline=Date.now()+(retry?120000:15000);
+     do{
+       const c=new AbortController(),timer=setTimeout(()=>c.abort(),12000);
+       try{const j=await get("/health",c.signal);if(j.status!=="ok"||j.database_ready!==true)throw Error("Database not verified");setHealth("ready");return}
+       catch{if(retry&&Date.now()<deadline)await new Promise(r=>setTimeout(r,3000))}
+       finally{clearTimeout(timer)}
+     }while(retry&&Date.now()<deadline);
+     setHealth("down");
+   }finally{probeActive.current=false;setStarting(false)}
+ },[]);
+ useEffect(()=>{void probe();const focus=()=>void probe();window.addEventListener("focus",focus);return()=>window.removeEventListener("focus",focus)},[probe]);
+ useEffect(()=>{if(health!=="ready")return;const c=new AbortController(),timer=setTimeout(()=>c.abort(),20000);Promise.all([get("/admin/recent_docs?limit=30",c.signal),get("/admin/stats",c.signal)]).then(([d,s])=>{setDocs(d.items||[]);setStats(s);setError("")}).catch(e=>{if(!c.signal.aborted)setError("Corpus unavailable: "+e.message)}).finally(()=>clearTimeout(timer));return()=>{clearTimeout(timer);c.abort()}},[health,revision]);
+ async function search(e:React.FormEvent){e.preventDefault();if(query.trim().length<2)return;setSearching(true);setError("");const c=new AbortController(),timer=setTimeout(()=>c.abort(),20000);try{const j=await get("/search?q="+encodeURIComponent(query.trim()),c.signal);setResults(j.items||[])}catch(e:any){setError("Search failed: "+e.message)}finally{clearTimeout(timer);setSearching(false)}}
+ const ready=health==="ready";
+ return <><Head><title>GraphRAG | News Intelligence Explorer</title><meta name="description" content="Explore news documents, named entities and source-backed relationships."/></Head>
+ <main><header><div><span className="eyebrow">RESEARCH WORKSPACE / 01</span><h1>Graph<span>RAG</span></h1><p>News intelligence · document retrieval · knowledge graphs</p></div><a href="https://github.com/AdityaB09/graph-rag-news-explorer" target="_blank" rel="noreferrer">Source code ↗</a></header>
+ <section className="connection"><div><strong>{starting?"Starting backend…":ready?"Database connected":health==="checking"?"Checking backend…":"Backend unavailable"}</strong><p className="muted">PostgreSQL keyword retrieval · document–entity graph · OpenSearch not enabled in public demo</p></div><div className="actions"><a href={BACKEND+"/health"} target="_blank" rel="noreferrer">Open backend ↗</a>{!ready&&<button className="primary" disabled={starting} onClick={()=>void probe(true)}>Start backend</button>}</div></section>
+ <section className="metrics">{[["Documents",stats?.documents],["Entities",stats?.entities],["Mention links",stats?.doc_entities]].map(([label,value])=><div className="panel" key={label}><span className="muted">{label}</span><h2 className="number">{ready&&value!=null?Number(value).toLocaleString():"—"}</h2></div>)}</section>
+ <div className="layout"><aside><IngestPanel apiBase={API} ready={ready} onComplete={()=>{setRevision(v=>v+1);setResults(null)}}/><ExpandPanel apiBase={API} ready={ready} revision={revision} selectedDoc={selectedDoc} onResult={setGraph}/></aside>
+ <div className="workspace"><section className="panel"><div className="sectionhead"><div><h2>Knowledge graph</h2><p className="muted">Drag nodes · scroll to zoom · inspect source links below</p></div><div className="legend"><span>● Document</span> <span>● Entity</span></div></div>{graph?.nodes?.length?<GraphVis data={graph} height={450}/>:<div className="empty"><b>Explore the corpus</b><p>Select an entity or run a graph exploration to see actual connections.</p></div>}<GraphSummary data={graph}/></section>
+ <section className="panel"><h2>Source evidence</h2><p className="muted">Keyword search over stored article titles and content.</p><form className="actions" onSubmit={search}><input aria-label="Search documents" placeholder="Find a topic or keyword…" value={query} onChange={e=>setQuery(e.target.value)}/><button className="primary" disabled={!ready||searching||query.trim().length<2}>{searching?"Searching…":"Search"}</button>{results!==null&&<button type="button" onClick={()=>setResults(null)}>Recent</button>}</form>{error&&<p role="alert" className="error">{error}</p>}
+ <div className="doclist">{(results??docs).map(d=><article key={d.id}><a href={safeUrl(d.url)} target="_blank" rel="noreferrer"><strong>{d.title||"Untitled source"}</strong></a><p className="muted">{d.source||"Source"} {d.published_at?" · "+new Date(d.published_at).toLocaleDateString():""}</p>{d.snippet&&<p>{d.snippet}</p>}<button onClick={()=>setSelectedDoc(d.id)}>Select for graph</button></article>)}{!(results??docs).length&&<p className="muted">{ready?"No matching documents. Ingest a news topic or try another keyword.":"Connect the backend to load documents."}</p>}</div></section></div></div>
+ <footer>Graph-based retrieval and deterministic graph analytics. Co-mentions are not proof of causality. No LLM-generated answers are claimed.</footer></main>
+ <style jsx global>{`
+ *{box-sizing:border-box}body{margin:0;background:#f0f4f8;color:#142238;font-family:Inter,system-ui,sans-serif}main{max-width:1450px;margin:auto;padding:32px 24px}header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:24px}h1{font-size:42px;letter-spacing:-2px;margin:4px 0}h1 span{color:#2459cd}h2,h3{margin:0 0 10px}h2{font-size:19px}p{margin:6px 0;line-height:1.5}a{color:#2054bb;text-decoration:none;overflow-wrap:anywhere}a:hover{text-decoration:underline}.eyebrow{font-size:11px;font-weight:800;letter-spacing:2px;color:#536783}.muted{font-size:13px;color:#51627a;overflow-wrap:anywhere}.connection,.panel{background:white;border:1px solid #d9e2ed;border-radius:14px;padding:20px;min-width:0}.connection{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:16px}.number{font-size:30px;margin:6px 0 0}.layout{display:grid;grid-template-columns:minmax(290px, .85fr) minmax(0,2fr);gap:16px}aside,.workspace{display:flex;flex-direction:column;gap:16px;min-width:0}button,input,select{font:inherit;font-size:13px;border:1px solid #c7d3e2;border-radius:8px;background:#fff;color:#142238;padding:9px 11px;min-width:0}button{cursor:pointer;font-weight:600}button:hover:not(:disabled){background:#e9f1ff}button:disabled{opacity:.5;cursor:not-allowed}.primary{background:#2459cd;color:white;border-color:#2459cd}.primary:hover:not(:disabled){background:#1a47ae}.selected{background:#e5efff;border-color:#2459cd;color:#1643a7}input{width:100%}label{display:block;font-size:12px;font-weight:700;margin:12px 0 6px}.tabs,.actions,.chips,.sectionhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.tabs,.actions,.chips{margin:12px 0}.chips{max-height:180px;overflow:auto}.actions input{flex:1;min-width:100px}.sectionhead{justify-content:space-between}.legend{font-size:12px;color:#2459cd}.legend span+span{color:#0891b2}.empty{display:grid;place-content:center;min-height:280px;text-align:center;background:#f3f6fb;border:1px dashed #c7d3e2;border-radius:10px;color:#51627a;margin:12px 0;padding:20px}.doclist{max-height:420px;overflow:auto}.doclist article{padding:14px 0;border-bottom:1px solid #e1e8f1}.doclist article p{overflow-wrap:anywhere}.error{color:#b42318}.notice{color:#17633c}footer{padding:24px 0;font-size:12px;color:#51627a} @media(max-width:850px){.layout{grid-template-columns:1fr}main{padding:18px 12px}.connection{align-items:flex-start;flex-direction:column}.panel{padding:14px}}@media(max-width:420px){.metrics{gap:6px}.metrics .panel{padding:10px}.number{font-size:22px}header{align-items:flex-start;flex-direction:column}}
+ `}</style></>
 }
