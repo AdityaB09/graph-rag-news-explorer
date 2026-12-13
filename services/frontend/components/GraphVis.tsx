@@ -6,6 +6,9 @@ export type VisNode = {
   id: string;
   label: string;
   type: "doc" | "entity";
+  x?: number;
+  y?: number;
+  url?: string;
 };
 
 export type VisEdge = {
@@ -75,7 +78,7 @@ export default function GraphVis({ data, height = 520 }: Props) {
 
     // D3 sim copies of nodes/links
     const simNodes: any[] = nodes.map((n) => ({ ...n }));
-    const simLinks: any[] = edges.map((e) => ({ ...e })); // source/target are IDs; forceLink will resolve via id()
+    const simLinks: any[] = edges.filter(e => nodeById.has(e.source) && nodeById.has(e.target)).map((e) => ({ ...e })); // source/target are IDs; forceLink will resolve via id()
 
     // Helpers that work whether link endpoints are objects or ids
     const getSrcNode = (l: any): VisNode | undefined => asNode(l.source) ?? (l.source ? (nodeById.get(l.source) as any) : undefined);
