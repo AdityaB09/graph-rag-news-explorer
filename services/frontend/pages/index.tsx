@@ -225,7 +225,7 @@ export default function HomePage() {
           "Inter, system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica, Arial",
       }}
     >
-      <section style={{padding:16,border:"1px solid #c5d4cb",borderRadius:10,marginBottom:16,display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,background:"#edf5ef"}}><strong role="status">{connecting?"Connecting to analysis engine…":health==="ok"?"Analysis engine connected":"Analysis engine"}</strong>{health!=="ok"&&<button style={btnPrimary} disabled={connecting} onClick={connectEngine}>{connecting?"Connecting…":"Start engine"}</button>}</section>
+      <section style={{padding:16,border:"1px solid #c5d4cb",borderRadius:10,marginBottom:16,display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,background:"#edf5ef"}}><strong role="status">{connecting?"Connecting to analysis engine…":health==="ok"?"Analysis engine connected":"Analysis engine"}</strong><a href={API.replace(/\/+$/,"")+"/health"} target="_blank" rel="noopener noreferrer" style={{color:"#14532d",textDecoration:"underline"}}>Open backend ↗</a>{health!=="ok"&&<button style={btnPrimary} disabled={connecting} onClick={connectEngine}>{connecting?"Connecting…":"Start backend"}</button>}</section>
       <div style={{ marginBottom: 8 }}>
         <b>API:</b>{" "}
         <span style={{ color: health === "ok" ? "#0a7a0a" : "#b00020" }}>
