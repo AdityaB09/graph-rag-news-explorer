@@ -45,13 +45,14 @@ def _validate_url(url: str) -> None:
     """Restrict public ingestion to approved news sources and public addresses."""
     parsed = urllib.parse.urlsplit(url)
     host = (parsed.hostname or "").lower().rstrip(".")
-    allowed = {"news.google.com", "www.bing.com", "bing.com", "bbc.com", "bbc.co.uk", "reuters.com", "apnews.com", "nasa.gov", "science.nasa.gov", "esa.int", "theguardian.com", "techcrunch.com", "arstechnica.com", "npr.org"}
+    allowed = {"news.google.com", "www.bing.com", "bing.com", "bbc.com", "bbc.co.uk", "feeds.bbci.co.uk", "reuters.com", "apnews.com", "nasa.gov", "science.nasa.gov", "esa.int", "theguardian.com", "techcrunch.com", "arstechnica.com", "npr.org"}
     allowed.update(x.strip().lower() for x in os.getenv("NEWS_ALLOWED_HOSTS", "").split(",") if x.strip())
     if parsed.scheme != "https" or parsed.username or parsed.password or parsed.port not in (None, 443):
         raise ValueError("Only HTTPS news URLs are accepted")
     if not any(host == x or host.endswith("." + x) for x in allowed):
         raise ValueError("News source is not on the approved host list")
-    if not all(ipaddress.ip_address(info[4][0]).is_global for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)):
+    addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    if not addresses or not all(ipaddress.ip_address(info[4][0]).is_global for info in addresses):
         raise ValueError("Non-public destination rejected")
 
 
@@ -218,7 +219,7 @@ def fetch_url(url: str) -> Dict[str, Any]:
             m = re.search(r"<title[^>]*>(.*?)</title>", html, flags=re.I | re.S)
             if m:
                 title = _clean(m.group(1))
-            return {"title": title or url, "text": text, "published_at": None}
+            return {"title": title or url, "text": text, "published_at": None, "resolved_url": r.url}
     except Exception as ex:
         print(f"[crawler] fetch_url FAILED {url}: {ex}")
 
