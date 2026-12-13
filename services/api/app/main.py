@@ -133,11 +133,17 @@ def _ingest_single(url: str, title_hint: str | None = None, source: str = "", su
     page = fetch_url(url)
     title = title_hint or page.get("title") or url
     text = page.get("text") or ""
-    if len(text.strip()) < 100 and summary:
+    content_kind = "article"
+    if len(text.strip()) < 100 and title_hint:
         from bs4 import BeautifulSoup
-        text = BeautifulSoup(summary, "html.parser").get_text(" ", strip=True)
-    if len(text.strip()) < 100:
+        excerpt = BeautifulSoup(summary or "", "html.parser").get_text(" ", strip=True)
+        if len(excerpt) >= 30 and excerpt.casefold() != title_hint.casefold():
+            text, content_kind = excerpt, "feed excerpt"
+        else:
+            text, content_kind = "", "feed headline only"
+    elif len(text.strip()) < 100:
         raise ValueError("Article content unavailable or too short")
+    source = source + " | " + content_kind
     published_at = page.get("published_at")
     if not published_at and published:
         try:
@@ -186,6 +192,7 @@ def _ingest_single(url: str, title_hint: str | None = None, source: str = "", su
         "doc_id": str(doc_id),
         "title": title,
         "url": url,
+        "content_kind": content_kind,
         "entities": ent_names,
         "published_at": published_at.isoformat() if published_at else None,
     }
@@ -214,6 +221,7 @@ def ingest_topic(req: IngestTopicRequest, background_tasks: BackgroundTasks):
                     print(f"[ingest] item error: {ie}")
             _jobs_set(job_id, "done" if results else "error", {
                 "count": len(results),
+                "error": None if results else "No feed items could be saved; try an approved RSS feed",
                 "source_used": t.get("source_used"),
                 "attempts": t.get("attempts", []),
                 "ingested": results,
@@ -355,7 +363,7 @@ def recent_docs(limit: int = Query(50, ge=1, le=500)):
     with SessionLocal() as s:
         rows = (
             s.query(Document.id, Document.title, Document.url, Document.source, Document.published_at)
-             .order_by(desc(Document.published_at))
+             .order_by(desc(Document.published_at).nulls_last())
              .limit(limit)
              .all()
         )
