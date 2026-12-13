@@ -155,10 +155,11 @@ export default function HomePage() {
           {health === "loading" ? "checking..." : health}
         </span>
         {" · "}
-        <b>Search:</b>{" "}
-        <span style={{ color: searchEnabled ? "#0a7a0a" : "#b26a00" }}>
-          {searchEnabled === null ? "checking..." : searchEnabled ? "enabled" : "disabled"}
+        <b>Graph engine:</b>{" "}
+        <span style={{ color: health === "ok" ? "#0a7a0a" : "#666" }}>
+          {health === "ok" ? "available" : health === "loading" ? "checking..." : "connect to start"}
         </span>
+        {searchEnabled === true && <span> · Indexed search available</span>}
       </div>
 
       {/* Two columns: LEFT = ingest + admin + GRAPH ; RIGHT = expand + summary (or recent docs fallback) */}
