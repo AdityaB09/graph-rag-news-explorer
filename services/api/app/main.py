@@ -100,6 +100,8 @@ def _run_ingestion(work):
 # FastAPI app + CORS
 # --------------------------------------------------------------------------------------
 app = FastAPI(title="Graph-RAG News Explorer (real)")
+from .analyst import router as analyst_router
+app.include_router(analyst_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"], allow_credentials=False, allow_methods=["*"], allow_headers=["*"],
