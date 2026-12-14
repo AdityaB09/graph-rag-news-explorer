@@ -182,7 +182,7 @@ def expand_graph(seed_ids: List[str], window_days: int = 30, include_related: bo
                     names.append(seed[4:].upper())
             linked = select(DocEntity.doc_id).join(Entity, Entity.id == DocEntity.ent_id).where(func.upper(Entity.name).in_(names))
             query = query.where(or_(Document.id.in_(doc_ids), Document.id.in_(linked)))
-        docs = list(s.scalars(query.order_by(desc(Document.published_at).nulls_last()).limit(12 if include_related else 60)).all())
+        docs = list(s.scalars(query.order_by(desc(Document.published_at).nulls_last()).limit(60)).all())
         # Extend a document/seed neighborhood by actual shared entity mentions.
         # Original documents are retained; unrelated articles are never appended.
         if include_related and docs and seed_ids:
@@ -192,13 +192,13 @@ def expand_graph(seed_ids: List[str], window_days: int = 30, include_related: bo
             related = select(Document.id, overlap.label("overlap")).join(DocEntity, DocEntity.doc_id == Document.id).join(Entity, Entity.id == DocEntity.ent_id).where(
                 Document.id.not_in(original_ids), func.upper(Entity.name).in_(shared_names),
                 or_(Document.published_at >= since, Document.published_at.is_(None)) if window_days == 3650 else Document.published_at >= since,
-            ).group_by(Document.id).having(overlap >= 1).order_by(overlap.desc(), Document.id).limit(max(0, 12 - len(docs)))
+            ).group_by(Document.id).having(overlap >= 1).order_by(overlap.desc(), Document.id).limit(max(0, max(24, len(docs)) - len(docs)))
             related_ids = [row[0] for row in s.execute(related)]
             if related_ids:
                 found = {d.id: d for d in s.scalars(select(Document).where(Document.id.in_(related_ids)))}
                 docs.extend(found[i] for i in related_ids if i in found)
         nodes = [{"id": f"doc:{d.id}", "label": d.title or d.url, "type": "doc", "url": d.url, "source": d.source, "snippet": (d.text or "")[:400], "published_at": d.published_at.isoformat() if d.published_at else None} for d in docs]
-        pairs = s.execute(select(DocEntity.doc_id, Entity.name, Entity.type).join(Entity, Entity.id == DocEntity.ent_id).where(DocEntity.doc_id.in_([d.id for d in docs])).order_by(DocEntity.id).limit(600)).all()
+        pairs = s.execute(select(DocEntity.doc_id, Entity.name, Entity.type).join(Entity, Entity.id == DocEntity.ent_id).where(DocEntity.doc_id.in_([d.id for d in docs])).order_by(DocEntity.id).limit(2400)).all()
         entities, edges, seen = {}, [], set()
         for doc_id, name, kind in pairs:
             key = f"ent:{name.upper()}"
