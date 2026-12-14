@@ -134,6 +134,51 @@ class InterviewReadiness(unittest.TestCase):
             analyst.reserve([(key,1,int(time.time())+60)])
         self.assertEqual(err.exception.status_code,429)
 
+    def test_email_otp_limits_and_single_use(self):
+        from app import analyst, analyst_otp
+        from sqlalchemy import text
+        from fastapi import HTTPException
+        env = {"ANALYST_ACCESS_CODE":"test-request-pin", "ANALYST_SESSION_KEY":"a"*64, "SLM_ENABLED":"0"}
+        with db.engine.begin() as conn:
+            analyst_otp._tables(conn)
+            conn.execute(text("DELETE FROM analyst_otp"))
+            conn.execute(text("DELETE FROM analyst_otp_mail"))
+        with patch.dict(os.environ,env), patch.object(analyst_otp,"ready",return_value=True), patch.object(analyst,"reserve"), patch.object(analyst_otp,"deliver") as deliver:
+            client=TestClient(main.app,base_url=analyst.ORIGIN)
+            headers={"Origin":analyst.ORIGIN}
+            self.assertEqual(client.post("/analyst/request-code",json={"code":"bad"},headers=headers).status_code,401)
+            self.assertEqual(client.post("/analyst/request-code",json={"code":"test-request-pin"}).status_code,403)
+            deliver.assert_not_called()
+            result=client.post("/analyst/request-code",json={"code":"test-request-pin"},headers=headers)
+            self.assertEqual(result.status_code,200)
+            challenge=result.json()["challenge"]
+            code=deliver.call_args.args[0]
+            self.assertRegex(code,r"^[0-9]{8}$")
+            self.assertNotIn(code,result.text)
+            self.assertEqual(client.post("/analyst/request-code",json={"code":"test-request-pin"},headers=headers).status_code,429)
+            deliver.assert_called_once()
+            self.assertEqual(client.post("/analyst/unlock",json={"code":"test-request-pin"},headers=headers).status_code,401)
+            self.assertEqual(client.post("/analyst/unlock",json={"code":code,"challenge":challenge},headers=headers).status_code,200)
+            self.assertEqual(client.post("/analyst/unlock",json={"code":code,"challenge":challenge},headers=headers).status_code,401)
+            with db.engine.begin() as conn:
+                conn.execute(text("UPDATE analyst_otp_mail SET sent_at=sent_at-121"))
+            result=client.post("/analyst/request-code",json={"code":"test-request-pin"},headers=headers)
+            challenge=result.json()["challenge"]
+            code=deliver.call_args.args[0]
+            wrong="00000000" if code!="00000000" else "11111111"
+            for _ in range(5):
+                self.assertFalse(analyst_otp.consume(challenge,wrong,analyst.sign))
+            self.assertFalse(analyst_otp.consume(challenge,code,analyst.sign))
+            with db.engine.begin() as conn:
+                conn.execute(text("UPDATE analyst_otp_mail SET sent_at=sent_at-121"))
+            analyst_otp.create_challenge(analyst.sign)
+            with db.engine.begin() as conn:
+                conn.execute(text("UPDATE analyst_otp_mail SET sent_at=sent_at-121"))
+            with self.assertRaises(HTTPException) as err:
+                analyst_otp.create_challenge(analyst.sign)
+            self.assertEqual(err.exception.status_code,429)
+            self.assertEqual(deliver.call_count,3)
+
     def test_empty_ingestion(self):
         with patch.object(main, "fetch_url", return_value={"text":"","title":"Empty"}):
             with self.assertRaises(ValueError):

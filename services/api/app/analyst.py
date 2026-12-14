@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from .db import engine, expand_graph
+from . import analyst_otp
 
 router = APIRouter(prefix="/analyst")
 COOKIE = "graph_analyst"
@@ -68,6 +69,7 @@ def reserve(entries):
 
 class Unlock(BaseModel):
     code: str = Field(min_length=1, max_length=128)
+    challenge: str = Field(default="", max_length=48)
 
 class Ask(BaseModel):
     question: str = Field(min_length=2, max_length=500)
@@ -76,7 +78,19 @@ class Ask(BaseModel):
 @router.get("/status")
 def status(request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
-    return {"unlocked": bool(session(request)), "hosted_available": hosted(), "configured": configured()}
+    return {"unlocked": bool(session(request)), "hosted_available": hosted(), "configured": configured(), "email_otp_available": configured() and analyst_otp.ready()}
+
+@router.post("/request-code")
+def request_code(body: Unlock, request: Request, response: Response):
+    same_origin(request)
+    if not configured() or not analyst_otp.ready():
+        raise HTTPException(503, "Email verification is not configured")
+    now = int(time.time())
+    reserve([("request_code_gate:"+str(now//300), 5, (now//300+1)*300)])
+    if not hmac.compare_digest(digest(body.code), digest(setting("ANALYST_ACCESS_CODE"))):
+        raise HTTPException(401, "Incorrect private request code")
+    response.headers["Cache-Control"] = "no-store"
+    return analyst_otp.create_challenge(sign)
 
 @router.post("/unlock")
 def unlock(body: Unlock, request: Request, response: Response):
@@ -86,7 +100,10 @@ def unlock(body: Unlock, request: Request, response: Response):
     now = int(time.time())
     # Global limit avoids trusting spoofable client IP headers.
     reserve([("unlock:"+str(now//300), 12, (now//300+1)*300)])
-    if not hmac.compare_digest(digest(body.code), digest(setting("ANALYST_ACCESS_CODE"))):
+    if analyst_otp.ready():
+        if not analyst_otp.consume(body.challenge, body.code, sign):
+            raise HTTPException(401, "Invalid, expired or used email code")
+    elif not hmac.compare_digest(digest(body.code), digest(setting("ANALYST_ACCESS_CODE"))):
         raise HTTPException(401, "Incorrect access code")
     sid = secrets.token_hex(16)
     expiry = str(now+3600)
