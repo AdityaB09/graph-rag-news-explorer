@@ -34,6 +34,7 @@ class GraphNode(BaseModel):
     published_at: str | None = None
     entity_type: str | None = None
     mentions: int | None = None
+    snippet: str | None = None
 
 class GraphEdge(BaseModel):
     source: str
