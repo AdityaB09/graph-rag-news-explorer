@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from "react";
-type Props={apiBase:string;onResult?:(r:{nodes:any[];edges:any[]})=>void;ready?:boolean;revision?:number;selectedDoc?:string;sessionIds?:string[]|null};
-export default function ExpandPanel({apiBase,onResult,ready=true,revision=0,selectedDoc,sessionIds=null}:Props){
+type Props={apiBase:string;onResult?:(r:{nodes:any[];edges:any[]})=>void;ready?:boolean;revision?:number;selectedDoc?:string;sessionIds?:string[]|null;connected?:boolean};
+export default function ExpandPanel({apiBase,onResult,ready=true,revision=0,selectedDoc,sessionIds=null,connected=true}:Props){
  const [entities,setEntities]=useState<{id:string;label:string;links:number}[]>([]);
  const [selected,setSelected]=useState<string[]>([]);
  const [filter,setFilter]=useState("");
@@ -12,7 +12,7 @@ export default function ExpandPanel({apiBase,onResult,ready=true,revision=0,sele
  async function run(){
    setBusy(true);setMessage("");
    const c=new AbortController(),timer=setTimeout(()=>c.abort(),25000);
-   try{const r=await fetch(apiBase+"/graph/expand",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({seed_ids:sessionIds!==null?(selected.length?selected:sessionIds.map(id=>"doc:"+id)):selected,window_days:days}),signal:c.signal});if(!r.ok)throw Error("Graph request failed (HTTP "+r.status+")");const j=await r.json();onResult?.(j);setMessage(j.nodes?.length?j.nodes.length+" nodes · "+j.edges.length+" relationships":"No matching graph. Try another entity or a wider date range.");}
+   try{const r=await fetch(apiBase+"/graph/expand",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({seed_ids:sessionIds!==null?(selected.length?selected:sessionIds.map(id=>"doc:"+id)):selected,window_days:days,include_related:connected}),signal:c.signal});if(!r.ok)throw Error("Graph request failed (HTTP "+r.status+")");const j=await r.json();onResult?.(j);setMessage(j.nodes?.length?j.nodes.length+" nodes · "+j.edges.length+" relationships":"No matching graph. Try another entity or a wider date range.");}
    catch(e:any){setMessage(e.message||"Graph request failed")}finally{clearTimeout(timer);setBusy(false)}
  }
  return <section className="panel"><h2>Explore relationships</h2><p className="muted">Choose stored entities or a document. With no selection, browse recent articles.</p>
