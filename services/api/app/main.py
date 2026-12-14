@@ -25,7 +25,7 @@ from .db import (
     init_schema, SessionLocal, upsert_document, upsert_entity,
     link_doc_entity, expand_graph, engine, Document, Entity, DocEntity
 )
-from .crawler import fetch_url, fetch_rss, fetch_topic, _validate_url
+from .crawler import fetch_url, fetch_rss, fetch_topic, _validate_url, preset_sources, normalize_feed_link
 from .nlp import extract_entities, extract_concepts, embed
 from .search import index_document, ensure_index
 
@@ -127,6 +127,8 @@ def health():
 # Core ingest worker
 # --------------------------------------------------------------------------------------
 def _ingest_single(url: str, title_hint: str | None = None, source: str = "", summary: str = "", published: str = "") -> dict:
+    if title_hint:
+        url = normalize_feed_link(url)
     parsed = urlsplit(url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
         raise ValueError("Invalid article source URL")
@@ -221,9 +223,18 @@ def ingest_topic(req: IngestTopicRequest, background_tasks: BackgroundTasks):
     def work():
         try:
             _jobs_set(job_id, "running")
-            t = fetch_topic(req.topic)  # {"items": [...], "source_used": ..., "attempts":[...]}
-            items = t.get("items") or []
             results = []
+            # For curated presets, fetch authoritative primary sources directly.
+            # External search throttling should not make the demo unusable.
+            primary = preset_sources(req.topic)
+            for url in primary[:5]:
+                try:
+                    results.append(_ingest_single(url, source="curated primary source"))
+                    _jobs_set(job_id, "running", {"ingested_so_far": len(results)})
+                except Exception as ie:
+                    print(f"[ingest] primary source unavailable: {ie}")
+            t = {"source_used": "curated primary sources", "attempts": [], "items": []} if results else fetch_topic(req.topic)
+            items = t.get("items") or []
             for i, item in enumerate(items[:5], start=1):
                 try:
                     res = _ingest_single(item["url"], item.get("title"), source=f"topic:{t.get('source_used') or 'unknown'}", summary=item.get('summary', ''), published=item.get('published', ''))
