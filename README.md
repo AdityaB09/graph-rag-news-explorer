@@ -1,6 +1,6 @@
 # Graph-RAG News Explorer
 
-A news retrieval and document-entity graph exploration workspace. The current summary is deterministic graph analytics, not LLM-generated answers.
+A news retrieval and document-entity graph exploration workspace. The graph provides deterministic evidence analytics and an optional local LLM explanation.
 
 ## Architecture
 
@@ -21,8 +21,9 @@ flowchart LR
 1. Connect the backend (Render Free may need a cold start).
 2. Search stored news by title or text. This is PostgreSQL keyword retrieval, not semantic search.
 3. Choose a matching article or entity and expand its linked graph.
-4. Inspect documents, entity mentions and graph summary.
-5. Try topic, approved HTTPS article or RSS ingestion. Wait for the job status.
+4. Toggle related articles, explore the connected mesh, original mention graph or entity network, and inspect the ranked next investigations. The mesh draws repeated co-mentions only when supported by at least two retrieved documents.
+5. Optionally enable the Local AI analyst, which downloads the SmolLM2-360M-Instruct ONNX q4 model and runs inference locally in a browser worker. It receives bounded graph evidence and excerpts; the output may be wrong and must be checked against the sources. No API key or server-side model billing is required. Initial model weights are approximately 386 MB; CPU inference may be slow. Disable AI to terminate the worker.
+6. Try topic, approved HTTPS article or RSS ingestion. Wait for the job status.
 
 ## Configuration
 
@@ -34,7 +35,7 @@ Local backend: install services/api/requirements.txt in a virtual environment; f
 
 ## API
 
-GET /health, GET /search?q=..., GET /admin/recent_docs, GET /admin/entities, POST /graph/expand, POST /ingest/topic, POST /ingest/rss, POST /ingest/url, GET /jobs/{id}. The public destructive flush route is removed. Graph edges represent document mentions, not verified causal relations.
+GET /health, GET /search?q=..., GET /admin/recent_docs, GET /admin/entities, POST /graph/expand, POST /ingest/topic, POST /ingest/rss, POST /ingest/url, GET /jobs/{id}. The public destructive flush route is removed. Graph edges represent document mentions, not verified causal relations. POST /graph/expand accepts include_related=true to add up to 12 total documents ranked by actual shared entities. The default exact-seed API remains unchanged. Client-side dashed co-mention links represent counts of shared retrieved documents.
 
 ## Limitations
 
