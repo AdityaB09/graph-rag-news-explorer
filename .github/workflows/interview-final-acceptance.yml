@@ -1,0 +1,92 @@
+name: Final interview smoke
+on:
+  push:
+    branches: [interview-final-acceptance]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests==2.32.3 playwright
+      - run: python -m playwright install --with-deps chromium
+      - name: Check saved packs, 3D and fresh topic ingestion
+        run: |
+          python - <<'PY'
+          import requests,time,re
+          from playwright.sync_api import sync_playwright
+          base="https://graph-rag-news-explorer.vercel.app"
+          api=base+"/engine"
+          deadline=time.monotonic()+600
+          while time.monotonic()<deadline:
+              try:
+                  r=requests.get(base,timeout=20)
+                  h=requests.get(api+"/health",timeout=25)
+                  print("Readiness",r.status_code,h.status_code,"saved button", "Open saved network" in r.text,flush=True)
+                  if r.ok and "Open saved network" in r.text and h.ok and h.json().get("database_ready"):break
+              except requests.RequestException:pass
+              time.sleep(12)
+          else:raise RuntimeError("Release not reachable")
+          with sync_playwright() as p:
+              browser=p.chromium.launch(args=["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"])
+              page=browser.new_page(viewport={"width":1440,"height":1000})
+              errors=[]
+              page.on("pageerror",lambda e:errors.append(str(e)))
+              page.goto(base,wait_until="domcontentloaded",timeout=60000)
+              page.get_by_text("Database connected",exact=True).wait_for(timeout=140000)
+              page.get_by_role("button",name="New session / clear view").click()
+              page.get_by_role("button",name="Open saved network").first.click()
+              page.get_by_text(re.compile(r"Opened 5/5 saved source documents")).wait_for(timeout=60000)
+              page.get_by_text(re.compile(r"All 5 unique session records")).wait_for()
+              page.locator('[data-testid="graph-3d"] canvas').first.wait_for(timeout=60000)
+              page.get_by_role("button",name="Fit graph",exact=True).click()
+              page.screenshot(path="interview-3d.png",full_page=True)
+              print("PASS saved telescope pack and WebGL canvas",flush=True)
+              page.get_by_role("button",name="Open saved network").nth(1).click()
+              page.get_by_text(re.compile(r"Opened 3/3 saved source documents")).wait_for(timeout=60000)
+              page.get_by_text(re.compile(r"All 8 unique session records")).wait_for()
+              page.locator('[data-testid="graph-3d"] canvas').first.wait_for(timeout=60000)
+              page.get_by_role("button",name="2D fallback").click()
+              page.locator(".graph-canvas svg circle").first.wait_for(timeout=40000)
+              page.get_by_role("button",name="3D universe").click()
+              page.locator('[data-testid="graph-3d"] canvas').first.wait_for(timeout=60000)
+              page.set_viewport_size({"width":390,"height":844})
+              page.wait_for_timeout(1500)
+              assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"),"Mobile overflow"
+              assert not errors,errors
+              page.screenshot(path="interview-mobile.png",full_page=True)
+              browser.close()
+              print("PASS accumulated 8 documents, 2D fallback and mobile",flush=True)
+          r=requests.post(api+"/ingest/topic",json={"topic":"NASA exoplanets"},timeout=30)
+          r.raise_for_status()
+          job=r.json()["job_id"]
+          end=time.monotonic()+240
+          while time.monotonic()<end:
+              r=requests.get(api+"/jobs/"+job,timeout=25)
+              r.raise_for_status()
+              j=r.json()
+              if j["status"]=="error":raise RuntimeError(str(j.get("result")))
+              if j["status"]=="done":
+                  items=j["result"]["ingested"]
+                  assert len(items)>=2 and all(d["content_kind"]=="article" for d in items),items
+                  print("PASS NASA exoplanets primary-source ingestion",len(items),flush=True)
+                  break
+              time.sleep(3)
+          else:raise RuntimeError("Topic job did not complete")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-interview-screenshots
+          path: |
+            interview-3d.png
+            interview-mobile.png
+          if-no-files-found: ignore
