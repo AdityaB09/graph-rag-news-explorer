@@ -43,6 +43,7 @@ class GraphEdge(BaseModel):
 class ExpandRequest(BaseModel):
     seed_ids: List[str] = Field(default_factory=list, max_length=20)
     max_hops: int = 2
+    include_related: bool = False
     window_days: int = Field(14, ge=1, le=3650)
 
 class ExpandResponse(BaseModel):
