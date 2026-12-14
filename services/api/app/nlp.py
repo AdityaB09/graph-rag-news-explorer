@@ -94,18 +94,19 @@ def extract_entities(text: str, title: str = "") -> List[Tuple[str, str]]:
 
     # keyword hints
     for kw in _HINT_ORGS:
-        if kw.lower() in low:
+        if re.search(r"(?<!\w)"+re.escape(kw.lower())+r"(?!\w)", low):
             out.append((kw, "ORG"))
     for kw in _HINT_GEOS:
         if kw.lower() in low:
             out.append((kw, "GPE"))
 
-    # proper-noun chunks
+    # Proper-noun chunks are unclassified until a model establishes their type.
+    # They are not automatically organizations.
     for m in _PROPN_CHUNK.finditer(blob):
         phrase = _normalize(m.group(1))
         if not _looks_like_entity(phrase):
             continue
-        etype = "GPE" if phrase in _HINT_GEOS else "ORG"
+        etype = "GPE" if phrase in _HINT_GEOS else "ENTITY"
         out.append((phrase, etype))
 
     # dedup preserve order
@@ -138,3 +139,32 @@ def embed(text: str) -> List[float]:
         v[h] += 1.0
     norm = math.sqrt(sum(x * x for x in v)) or 1.0
     return [x / norm for x in v]
+
+
+# Explicit topical vocabulary: a concept is linked only when its words appear
+# in the retrieved title or body, never merely because it was a search query.
+_CONCEPTS = {
+    "Space telescopes": r"space telescope[s]?|space observator(?:y|ies)",
+    "James Webb": r"james webb|\bJWST\b|\bWebb\b",
+    "Hubble": r"\bHubble\b",
+    "Roman telescope": r"nancy grace roman|roman space telescope",
+    "Exoplanets": r"exoplanet[s]?",
+    "Galaxies": r"galax(?:y|ies)",
+    "Infrared astronomy": r"infrared",
+    "Dark energy": r"dark energy",
+    "Climate change": r"climate change|global warming",
+    "Earth observation": r"earth observation|earth-observing",
+    "Renewable energy": r"renewable energy|renewables",
+    "Solar energy": r"solar energy|solar power",
+    "Semiconductors": r"semiconductor[s]?|microchip[s]?",
+    "Artificial intelligence": r"artificial intelligence|\bAI\b",
+    "Supply chains": r"supply chain[s]?",
+    "Data centers": r"data cent(?:er|re)[s]?",
+    "Electric vehicles": r"electric vehicle[s]?",
+    "Satellites": r"satellite[s]?",
+}
+
+def extract_concepts(text: str, title: str = "") -> List[Tuple[str, str]]:
+    blob = title + "\n" + text
+    return [(name, "CONCEPT") for name, pattern in _CONCEPTS.items()
+            if re.search(r"(?<!\w)(?:" + pattern + r")(?!\w)", blob, re.I)]
