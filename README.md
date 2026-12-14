@@ -6,7 +6,7 @@ A news retrieval and document-entity graph exploration workspace. The graph prov
 
 ```mermaid
 flowchart LR
-  UI[Next.js / D3] --> API[FastAPI]
+  UI[Next.js / Three.js / D3] --> API[FastAPI]
   API --> DB[(PostgreSQL)]
   API --> JOB[Bounded ingestion jobs]
   JOB --> RSS[Approved public news sources]
@@ -21,9 +21,9 @@ flowchart LR
 1. Connect the backend (Render Free may need a cold start).
 2. Search stored news by title or text. This is PostgreSQL keyword retrieval, not semantic search.
 3. Choose a matching article or entity and expand its linked graph.
-4. Toggle related articles, explore the connected mesh, original mention graph or entity network, and inspect the ranked next investigations. The mesh draws repeated co-mentions only when supported by at least two retrieved documents.
+4. Toggle related articles, explore the interactive 3D connected mesh, original mention graph or entity network (with 2D fallback), and inspect the ranked next investigations. The mesh draws repeated co-mentions only when supported by at least two retrieved documents.
 5. Optionally enable the Local AI analyst, which downloads the SmolLM2-360M-Instruct ONNX q4 model and runs inference locally in a browser worker. It receives bounded graph evidence and excerpts; the output may be wrong and must be checked against the sources. No API key or server-side model billing is required. Initial model weights are approximately 386 MB; CPU inference may be slow. Disable AI to terminate the worker.
-6. Try topic, approved HTTPS article or RSS ingestion. Wait for the job status.
+6. Try topic, approved HTTPS article or RSS ingestion. For a richer graph, use the NASA Telescope research network pack: five overlapping official pages are submitted as sequential URL jobs. Multiple successful jobs accumulate in the same workspace and deduplicate by document ID. Individual failures are reported without deleting saved documents. Graph requests are bounded to 60 session seeds. The connected 3D projection shows at most 100 entities; All mentions supports up to 240 entities. Extracted concepts are supported by explicit matches in article titles or text.
 
 ## Configuration
 
@@ -35,7 +35,7 @@ Local backend: install services/api/requirements.txt in a virtual environment; f
 
 ## API
 
-GET /health, GET /search?q=..., GET /admin/recent_docs, GET /admin/entities, POST /graph/expand, POST /ingest/topic, POST /ingest/rss, POST /ingest/url, GET /jobs/{id}. The public destructive flush route is removed. Graph edges represent document mentions, not verified causal relations. POST /graph/expand accepts include_related=true to add up to 12 total documents ranked by actual shared entities. The default exact-seed API remains unchanged. Client-side dashed co-mention links represent counts of shared retrieved documents.
+GET /health, GET /search?q=..., GET /admin/recent_docs, GET /admin/entities, POST /graph/expand, POST /ingest/topic, POST /ingest/rss, POST /ingest/url, GET /jobs/{id}. The public destructive flush route is removed. Graph edges represent document mentions, not verified causal relations. POST /graph/expand accepts include_related=true to add up to 24 documents when expanding smaller seed sets, retaining up to 60 explicit documents ranked by actual shared entities. The default exact-seed API remains unchanged. Client-side dashed co-mention links represent counts of shared retrieved documents.
 
 ## Limitations
 
