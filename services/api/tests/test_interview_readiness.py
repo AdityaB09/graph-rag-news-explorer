@@ -27,6 +27,27 @@ class InterviewReadiness(unittest.TestCase):
         self.assertTrue(edges)
         self.assertTrue(all(e["source"] in ids and e["target"] in ids for e in edges))
 
+    def test_related_graph_uses_shared_entities(self):
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
+        a = db.upsert_document(url="https://example.test/mesh-a", title="Mesh A", text="Evidence A", published_at=now)
+        b = db.upsert_document(url="https://example.test/mesh-b", title="Mesh B", text="Evidence B", published_at=now)
+        c = db.upsert_document(url="https://example.test/mesh-c", title="Unrelated", text="Unrelated", published_at=now)
+        with db.SessionLocal() as session:
+            ent = db.upsert_entity(session, "MeshSharedEntity", "ORG")
+            for doc_id in [a,b]:
+                db.link_doc_entity(session, doc_id=doc_id, ent_id=ent, relation="MENTION")
+            session.commit()
+        exact, _ = db.expand_graph([f"doc:{a}"], 30)
+        self.assertNotIn(f"doc:{b}", {n["id"] for n in exact})
+        nodes, edges = db.expand_graph([f"doc:{a}"], 30, include_related=True)
+        ids = {n["id"] for n in nodes}
+        self.assertIn(f"doc:{a}", ids)
+        self.assertIn(f"doc:{b}", ids)
+        self.assertNotIn(f"doc:{c}", ids)
+        self.assertTrue(all(e["source"] in ids and e["target"] in ids for e in edges))
+        self.assertEqual(next(n["snippet"] for n in nodes if n["id"] == f"doc:{a}"), "Evidence A")
+
     def test_health_and_admin_route(self):
         client = TestClient(main.app)
         self.assertEqual(client.get("/health").status_code, 200)
