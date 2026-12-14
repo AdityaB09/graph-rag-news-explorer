@@ -197,7 +197,7 @@ def expand_graph(seed_ids: List[str], window_days: int = 30, include_related: bo
             if related_ids:
                 found = {d.id: d for d in s.scalars(select(Document).where(Document.id.in_(related_ids)))}
                 docs.extend(found[i] for i in related_ids if i in found)
-        nodes = [{"id": f"doc:{d.id}", "label": d.title or d.url, "type": "doc", "url": d.url, "source": d.source, "published_at": d.published_at.isoformat() if d.published_at else None} for d in docs]
+        nodes = [{"id": f"doc:{d.id}", "label": d.title or d.url, "type": "doc", "url": d.url, "source": d.source, "snippet": (d.text or "")[:400], "published_at": d.published_at.isoformat() if d.published_at else None} for d in docs]
         pairs = s.execute(select(DocEntity.doc_id, Entity.name, Entity.type).join(Entity, Entity.id == DocEntity.ent_id).where(DocEntity.doc_id.in_([d.id for d in docs])).order_by(DocEntity.id).limit(600)).all()
         entities, edges, seen = {}, [], set()
         for doc_id, name, kind in pairs:
