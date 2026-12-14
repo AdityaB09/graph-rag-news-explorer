@@ -1,9 +1,9 @@
 // components/GraphSummary.tsx
 import React, { useMemo } from "react";
 
-type Node = { id: string; label?: string; type?: "doc" | "entity" };
+type Node = { id: string; label?: string; url?:string; source?:string; type?: "doc" | "entity" };
 type Edge = { source: string; target: string; label?: string };
-type Props = { data?: { nodes?: unknown; edges?: unknown } | null };
+type Props = { data?: { nodes?: unknown; edges?: unknown } | null; onExplore?:(id:string)=>void };
 
 function asNodes(x: unknown): Node[] {
   if (!Array.isArray(x)) return [];
@@ -11,6 +11,8 @@ function asNodes(x: unknown): Node[] {
     .map((n: any) => ({
       id: String(n?.id ?? ""),
       label: typeof n?.label === "string" ? n.label : undefined,
+      url: typeof n?.url === "string" && /^https?:\/\//i.test(n.url) ? n.url : undefined,
+      source: typeof n?.source === "string" ? n.source : undefined,
       type: n?.type === "doc" || n?.type === "entity" ? n.type : undefined,
     }))
     .filter((n) => n.id);
@@ -122,6 +124,7 @@ function computeSummary(nodesIn: Node[], edgesIn: Edge[]) {
     }
   }
   const topPairs = [...pairCount.entries()]
+    .filter(([,count])=>count>=2)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 5)
     .map(([key, c]) => {
@@ -133,7 +136,7 @@ function computeSummary(nodesIn: Node[], edgesIn: Edge[]) {
 
   const domainCount = new Map<string, number>();
   for (const d of docs) {
-    const host = hostnameFromLabel(d.label);
+    const host = hostnameFromLabel(d.url);
     if (!host) continue;
     domainCount.set(host, (domainCount.get(host) || 0) + 1);
   }
@@ -171,10 +174,10 @@ function makeNarrative(s: ReturnType<typeof computeSummary>): string {
     parts.push(
       `It splits into ${s.components.count} clusters (largest ${largest}${
         rest ? `; others ${rest}` : ""
-      }), suggesting multiple sub-stories rather than a single thread.`
+      }), indicating disconnected groups in the retrieved data.`
     );
   } else {
-    parts.push(`It forms one main cluster, suggesting a cohesive narrative.`);
+    parts.push(`All displayed nodes form one connected component.`);
   }
 
   // Hubs
@@ -189,7 +192,7 @@ function makeNarrative(s: ReturnType<typeof computeSummary>): string {
       .slice(0, 2)
       .map((p) => `${p.a} ↔ ${p.b} (${p.count} docs)`)
       .join("; ");
-    parts.push(`Strong co-mentions include ${pairs}, hinting at shared coverage.`);
+    parts.push(`Repeated co-mentions include ${pairs}, hinting at shared coverage.`);
   }
 
   // Sources
@@ -204,7 +207,7 @@ function makeNarrative(s: ReturnType<typeof computeSummary>): string {
   return parts.join(" ");
 }
 
-export default function GraphSummary({ data }: Props) {
+export default function GraphSummary({ data,onExplore }: Props) {
   const nodes = asNodes(data?.nodes);
   const edges = asEdges(data?.edges);
   const s = useMemo(() => computeSummary(nodes, edges), [nodes, edges]);
@@ -212,7 +215,7 @@ export default function GraphSummary({ data }: Props) {
 
   return (
     <div>
-      <h3 style={{ marginTop: 0 }}>Graph summary</h3>
+      <h3 style={{ marginTop: 12 }}>Graph intelligence · verified statistics</h3>
 
       {nodes.length === 0 ? (
         <div style={{ color: "#777" }}>Run “Expand Graph” to populate the graph.</div>
@@ -228,13 +231,14 @@ export default function GraphSummary({ data }: Props) {
           </div>
 
           {/* Useful ranked lists */}
+          {s.counts.docs===1&&<p className="muted">Only one document is available in this result. Try a shared entity or ingest a topic for cross-document connections.</p>}
           {s.topEntities.length > 0 && (
             <>
-              <div style={{ fontWeight: 600, margin: "10px 0 4px" }}>Top entities (by degree)</div>
-              <ul style={{ margin: 0, paddingLeft: 18 }}>
+              <div style={{ fontWeight: 600, margin: "10px 0 4px" }}>Suggested next investigations · entity neighborhoods</div>
+              <ul style={{ margin: 0, padding: 0, display:"flex", flexWrap:"wrap", gap:6, listStyle:"none" }}>
                 {s.topEntities.map((t) => (
                   <li key={t.id}>
-                    {t.name} <span style={{ color: "#666" }}>({t.d})</span>
+                    <button onClick={()=>onExplore?.(t.id)}>{t.name} · {t.d} {t.d===1?"document":"documents"} ↗</button>
                   </li>
                 ))}
               </ul>
@@ -254,6 +258,7 @@ export default function GraphSummary({ data }: Props) {
             </>
           )}
 
+          <details open><summary style={{cursor:"pointer",fontWeight:600,margin:"12px 0"}}>Retrieved source evidence ({s.counts.docs})</summary><ol style={{paddingLeft:24}}>{nodes.filter(n=>n.type==="doc").map(n=><li key={n.id} style={{marginBottom:8}}>{n.url?<a href={n.url} target="_blank" rel="noreferrer">{n.label||n.id}</a>:n.label||n.id} <button onClick={()=>onExplore?.(n.id)}>Explore</button>{n.source&&<div className="muted">{n.source}</div>}</li>)}</ol></details>
           {s.topDomains.length > 0 && (
             <>
               <div style={{ fontWeight: 600, margin: "12px 0 4px" }}>Top sources</div>
