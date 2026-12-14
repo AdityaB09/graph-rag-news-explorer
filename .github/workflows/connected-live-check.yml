@@ -1,0 +1,97 @@
+name: Connected graph live acceptance
+on:
+  push:
+    branches: [graph-intelligence-live-check]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 23
+    env:
+      BASE: https://graph-rag-news-explorer.vercel.app
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests==2.32.3 playwright
+      - run: python -m playwright install --with-deps chromium
+      - name: Check deployed graph modes and connected retrieval
+        run: |
+          python - <<'PY'
+          import os, time, requests
+          from playwright.sync_api import sync_playwright
+          base = os.environ["BASE"]
+          api = base + "/engine"
+          def get(path):
+              r=requests.get(api+path,timeout=25)
+              r.raise_for_status()
+              return r.json()
+          def post(path,body):
+              r=requests.post(api+path,json=body,timeout=25)
+              r.raise_for_status()
+              return r.json()
+          deadline=time.monotonic()+780
+          while time.monotonic()<deadline:
+              try:
+                  docs=get("/admin/recent_docs?limit=20")["items"]
+                  seed="doc:"+docs[0]["id"]
+                  g=post("/graph/expand",{"seed_ids":[seed],"window_days":3650,"include_related":True})
+                  if "Local AI analyst" in requests.get(base,timeout=20).text and any("snippet" in n for n in g["nodes"]):
+                      break
+              except (requests.RequestException,KeyError,IndexError):
+                  pass
+              time.sleep(12)
+          else:
+              raise RuntimeError("New frontend and backend not both reachable")
+          print("PASS release readiness",flush=True)
+          multi=None
+          for d in docs[:10]:
+              g=post("/graph/expand",{"seed_ids":["doc:"+d["id"]],"window_days":3650,"include_related":True})
+              ids={n["id"] for n in g["nodes"]}
+              assert "doc:"+d["id"] in ids
+              assert all(e["source"] in ids and e["target"] in ids for e in g["edges"])
+              if sum(n["type"]=="doc" for n in g["nodes"])>=2:
+                  multi=d
+                  print("PASS connected retrieval",len(g["nodes"]),"nodes",len(g["edges"]),"links",flush=True)
+                  break
+          assert multi, "No shared-document neighborhood found in recent corpus"
+          with sync_playwright() as p:
+              browser=p.chromium.launch()
+              page=browser.new_page(viewport={"width":1440,"height":1000})
+              errors=[]
+              page.on("pageerror",lambda e:errors.append(str(e)))
+              page.goto(base,wait_until="domcontentloaded",timeout=60000)
+              page.get_by_text("Database connected",exact=True).wait_for(timeout=90000)
+              page.get_by_role("button",name="Connected mesh",exact=True).wait_for(timeout=60000)
+              page.locator(".graph-canvas svg circle").first.wait_for(timeout=60000)
+              page.get_by_role("button",name="All mentions",exact=True).click()
+              page.locator(".graph-canvas svg circle").first.wait_for()
+              page.get_by_role("button",name="Entity network",exact=True).click()
+              page.locator(".graph-canvas svg circle").first.wait_for()
+              page.get_by_role("button",name="Connected mesh",exact=True).click()
+              page.get_by_role("button",name="Fit graph").click()
+              page.get_by_role("button",name="Enable local AI · download model").wait_for()
+              page.screenshot(path="mesh-desktop.png",full_page=True)
+              page.set_viewport_size({"width":390,"height":844})
+              page.wait_for_timeout(1000)
+              assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"),"Mobile overflow"
+              page.screenshot(path="mesh-mobile.png",full_page=True)
+              assert not errors, errors
+              page.get_by_role("button",name="New session / clear view").click()
+              assert page.locator(".graph-canvas svg circle").count()==0
+              browser.close()
+          print("PASS browser graph modes, responsive layout, AI control and clear view",flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: connected-graph-screenshots
+          path: |
+            mesh-desktop.png
+            mesh-mobile.png
+          if-no-files-found: ignore
