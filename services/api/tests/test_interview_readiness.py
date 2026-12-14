@@ -48,6 +48,15 @@ class InterviewReadiness(unittest.TestCase):
         self.assertTrue(all(e["source"] in ids and e["target"] in ids for e in edges))
         self.assertEqual(next(n["snippet"] for n in nodes if n["id"] == f"doc:{a}"), "Evidence A")
 
+    def test_concepts_are_text_grounded(self):
+        from app.nlp import extract_concepts
+        actual = dict(extract_concepts("The Hubble and James Webb space telescopes observe galaxies."))
+        self.assertIn("James Webb", actual)
+        self.assertIn("Space telescopes", actual)
+        self.assertIn("Hubble", actual)
+        self.assertNotIn("Climate change", actual)
+        self.assertNotIn("Artificial intelligence", dict(extract_concepts("Rainfall in Spain")))
+
     def test_health_and_admin_route(self):
         client = TestClient(main.app)
         self.assertEqual(client.get("/health").status_code, 200)
