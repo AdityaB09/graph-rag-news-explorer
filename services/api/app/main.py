@@ -323,7 +323,7 @@ def jobs(job_id: str):
 
 @app.post("/graph/expand", response_model=ExpandResponse)
 def graph_expand(req: ExpandRequest):
-    nodes, edges = expand_graph(req.seed_ids, req.window_days)
+    nodes, edges = expand_graph(req.seed_ids, req.window_days, include_related=req.include_related)
     return ExpandResponse(
         nodes=[GraphNode(**n) for n in nodes],
         edges=[GraphEdge(**e) for e in edges],
