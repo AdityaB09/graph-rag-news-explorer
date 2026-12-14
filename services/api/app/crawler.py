@@ -164,6 +164,35 @@ def _bing_news_rss(topic: str) -> str:
 
 
 # -------------------- topic flow --------------------
+# Curated primary-source fallback for the public demo's exact science presets.
+# These are research documents, not guaranteed current news.
+_NASA = "https://science.nasa.gov"
+_EXOPLANETS = ["/exoplanets/missions/", "/mission/tess/", "/mission/webb/", "/exoplanets/", "/open-science/deep-learning-exoplanets-tess/"]
+_TELESCOPES = ["/mission/webb/", "/mission/hubble/", "/roman-and-webb/", "/roman-and-hubble/", "/universe/observatories/"]
+_EARTH = ["/mission/landsat/", "/mission/landsat-9/", "/earth-science/missions/earth-system-observatory/", "/earth-science/focus-areas/"]
+_PRESETS = {
+    "nasa exoplanets": _EXOPLANETS,
+    "james webb space telescope": _TELESCOPES,
+    "james webb hubble roman telescope": _TELESCOPES,
+    "hubble and roman telescopes": _TELESCOPES,
+    "earth observation satellites": _EARTH,
+    "space exploration": _TELESCOPES,
+}
+
+def preset_sources(topic: str) -> List[str]:
+    return [_NASA + p for p in _PRESETS.get(" ".join(topic.lower().split()), [])]
+
+def normalize_feed_link(url: str) -> str:
+    """Unwrap known Bing tracking links; never fetch arbitrary redirect targets."""
+    p = urllib.parse.urlsplit(url)
+    if p.hostname in ("www.bing.com", "bing.com") and p.path.lower() == "/news/apiclick.aspx":
+        target = urllib.parse.parse_qs(p.query).get("url", [""])[0]
+        p = urllib.parse.urlsplit(target)
+    if p.scheme not in ("http", "https") or not p.hostname or p.username or p.password or p.port not in (None, 80, 443):
+        raise ValueError("Unsupported feed link")
+    # Only HTTPS can be sent to the existing restricted crawler.
+    return urllib.parse.urlunsplit(("https", p.hostname, p.path, p.query, ""))
+
 def fetch_topic(topic: str, max_items: int = 30) -> Dict[str, Any]:
     """
     Fetch a topic from one or more news RSS sources with diagnostics.
