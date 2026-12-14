@@ -41,6 +41,8 @@ export default function GraphSpace({data,height=650,onExplore}:Props){
     g.d3Force("charge")?.strength(-115);
     g.d3Force("link")?.distance((l:any)=>l.weight>1?65:100);
     g.graphData({nodes:projected.nodes.map(n=>({...n})),links:projected.links.map(e=>({...e}))});
+    const cameraControls=g.controls();if(cameraControls&&"autoRotate" in cameraControls){cameraControls.autoRotate=spin;cameraControls.autoRotateSpeed=.6}
+    g.linkDirectionalParticles(motion?(l:any)=>l.weight>1?1:0:0);
     el.addEventListener("webglcontextlost",contextLost,true);
     observer=new ResizeObserver(()=>{if(!disposed&&g)g.width(el.clientWidth).height(el.clientHeight)});observer.observe(el);
    }catch(e){if(!disposed){setFailure("3D rendering unavailable; using the existing 2D view.");setFlat(true)}}
