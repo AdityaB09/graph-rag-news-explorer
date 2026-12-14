@@ -101,6 +101,39 @@ class InterviewReadiness(unittest.TestCase):
             self.assertEqual(job["status"], "done")
             self.assertEqual(job["result"]["count"], 5)
 
+    def test_analyst_locked_and_no_paid_fallback(self):
+        from app import analyst
+        from unittest.mock import patch
+        from uuid import uuid4
+        env = {"ANALYST_ACCESS_CODE":"test-only-code", "ANALYST_SESSION_KEY":"a"*64, "SLM_ENABLED":"0"}
+        with patch.dict(os.environ,env), patch.object(analyst,"reserve") as reserve:
+            client = TestClient(main.app, base_url="https://graph-rag-news-explorer.vercel.app")
+            origin = {"Origin":analyst.ORIGIN}
+            body = {"question":"What is this?", "seed_ids":["doc:"+str(uuid4())]}
+            self.assertEqual(client.post("/analyst/ask",json=body,headers=origin).status_code,401)
+            self.assertEqual(client.post("/analyst/unlock",json={"code":"wrong"},headers=origin).status_code,401)
+            self.assertEqual(client.post("/analyst/unlock",json={"code":"test-only-code"}).status_code,403)
+            result = client.post("/analyst/unlock",json={"code":"test-only-code"},headers=origin)
+            self.assertEqual(result.status_code,200)
+            self.assertIn("HttpOnly",result.headers["set-cookie"])
+            self.assertFalse(result.json()["hosted_available"])
+            with patch.object(analyst.requests,"post",side_effect=AssertionError("No paid fallback")):
+                self.assertEqual(client.post("/analyst/ask",json=body,headers=origin).status_code,503)
+            self.assertTrue(client.get("/analyst/status").json()["unlocked"])
+            client.post("/analyst/lock",headers=origin)
+            self.assertFalse(client.get("/analyst/status").json()["unlocked"])
+
+    def test_analyst_atomic_limit(self):
+        from app import analyst
+        from uuid import uuid4
+        import time
+        from fastapi import HTTPException
+        key="test:"+str(uuid4())
+        analyst.reserve([(key,1,int(time.time())+60)])
+        with self.assertRaises(HTTPException) as err:
+            analyst.reserve([(key,1,int(time.time())+60)])
+        self.assertEqual(err.exception.status_code,429)
+
     def test_empty_ingestion(self):
         with patch.object(main, "fetch_url", return_value={"text":"","title":"Empty"}):
             with self.assertRaises(ValueError):
