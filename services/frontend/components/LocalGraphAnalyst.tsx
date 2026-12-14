@@ -24,8 +24,7 @@ export default function LocalGraphAnalyst({graph}:{graph:Graph|null}){
    timer.current=setTimeout(()=>{stop();setBusy(false);setStatus("Local inference timed out. Retry or use the instant graph insights.");},180000);
  }
  useEffect(()=>{
-   setAnswer("");if(!enabled||!graph?.nodes.length){setBusy(false);return}
-   const id=++seq.current;
+   setAnswer("");const id=++seq.current;if(!enabled||!graph?.nodes.length){queued.current=null;setBusy(false);return}
    const docs=graph.nodes.filter(n=>n.type==="doc").slice(0,8);
    const byId=new Map(graph.nodes.map(n=>[n.id,n]));
    const evidence=docs.map((d,i)=>"["+ (i+1)+"] "+d.label.slice(0,170)+" | "+(d.source||"stored document").slice(0,90)+" | entities: "+graph.edges.filter(e=>e.source===d.id).slice(0,12).map(e=>byId.get(e.target)?.label||"").join(", ")+" | excerpt: "+(d.snippet||"Not available").slice(0,200)).join("\n");
