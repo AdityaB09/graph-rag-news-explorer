@@ -40,6 +40,7 @@ export default function IngestPanel({apiBase, ready=true, onComplete}: Props) {
  return <section className="panel">
    <h2>Ingest news</h2><p className="muted">Collect articles or clearly labeled feed records and extract document–entity mentions.</p>
    <div className="tabs">{(["topic","rss","url"] as Kind[]).map(k=><button key={k} className={kind===k?"selected":""} disabled={busy} onClick={()=>{setKind(k);setValue(samples[k]);setStatus("");}}>{k==="topic"?"Topic":k==="rss"?"RSS feed":"Article URL"}</button>)}</div>
+   {kind==="topic"&&<div className="chips" aria-label="Suggested topics">{["NASA space telescope","AI semiconductor supply chain","Climate and energy","Space exploration"].map(t=><button key={t} disabled={busy} className={value===t?"selected":""} onClick={()=>setValue(t)}>{t}</button>)}</div>}
    <label htmlFor="ingest-input">{kind==="topic"?"News topic":kind==="rss"?"Approved RSS feed":"Approved article URL"}</label>
    <input id="ingest-input" value={value} onChange={e=>setValue(e.target.value)} disabled={busy}/>
    <div className="actions"><button className="primary" disabled={!ready||busy||!value.trim()} onClick={run}>{busy?"Processing…":"Start ingestion"}</button>{busy&&<button onClick={()=>active.current?.abort()}>Stop polling</button>}</div>
