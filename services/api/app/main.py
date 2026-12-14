@@ -26,7 +26,7 @@ from .db import (
     link_doc_entity, expand_graph, engine, Document, Entity, DocEntity
 )
 from .crawler import fetch_url, fetch_rss, fetch_topic, _validate_url
-from .nlp import extract_entities, embed
+from .nlp import extract_entities, extract_concepts, embed
 from .search import index_document, ensure_index
 
 # --------------------------------------------------------------------------------------
@@ -170,6 +170,11 @@ def _ingest_single(url: str, title_hint: str | None = None, source: str = "", su
     except Exception as nlp_err:
         print(f"[ingest] extract_entities error: {nlp_err}")
         ents = []
+
+    # Concept matches are independently grounded in source text.
+    concepts = extract_concepts(text, title)
+    names = {name.casefold() for name, _ in concepts}
+    ents = concepts + [(name, kind) for name, kind in ents if name.casefold() not in names]
 
     # 3) Upsert entities + links
     ent_names: list[str] = []
