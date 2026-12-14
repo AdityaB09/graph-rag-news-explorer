@@ -78,6 +78,29 @@ class InterviewReadiness(unittest.TestCase):
         with self.assertRaises(ValidationError):
             ExpandRequest(window_days=0)
 
+    def test_bing_link_normalization(self):
+        from urllib.parse import quote
+        target = "http://science.nasa.gov/exoplanets/missions/"
+        wrapped = "http://www.bing.com/news/apiclick.aspx?url=" + quote(target, safe="")
+        self.assertEqual(crawler.normalize_feed_link(wrapped), "https://science.nasa.gov/exoplanets/missions/")
+        for url in ("file:///etc/passwd", "https://user:pw@science.nasa.gov/"):
+            with self.assertRaises(ValueError):
+                crawler.normalize_feed_link(url)
+
+    def test_curated_topic_does_not_depend_on_news_search(self):
+        from uuid import uuid4
+        sources = crawler.preset_sources("NASA exoplanets")
+        self.assertEqual(len(sources), 5)
+        self.assertTrue(all(u.startswith("https://science.nasa.gov/") for u in sources))
+        self.assertEqual(crawler.preset_sources("unrelated custom topic"), [])
+        with patch.object(main, "fetch_topic", side_effect=AssertionError("Should not use news search")), patch.object(main, "_ingest_single", side_effect=lambda url, **kwargs: {"doc_id": str(uuid4()), "url": url, "content_kind": "article"}):
+            client = TestClient(main.app)
+            response = client.post("/ingest/topic", json={"topic":"NASA exoplanets"})
+            self.assertEqual(response.status_code, 200)
+            job = client.get("/jobs/" + response.json()["job_id"]).json()
+            self.assertEqual(job["status"], "done")
+            self.assertEqual(job["result"]["count"], 5)
+
     def test_empty_ingestion(self):
         with patch.object(main, "fetch_url", return_value={"text":"","title":"Empty"}):
             with self.assertRaises(ValueError):
