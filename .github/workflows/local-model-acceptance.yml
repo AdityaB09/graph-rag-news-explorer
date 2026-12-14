@@ -1,0 +1,45 @@
+name: Local LLM browser smoke
+on:
+  push:
+    branches: [local-model-acceptance]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  actual-inference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install playwright
+      - run: python -m playwright install --with-deps chromium
+      - name: Download and generate actual text in the worker
+        run: |
+          python - <<'PY'
+          from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+          from threading import Thread
+          from functools import partial
+          from playwright.sync_api import sync_playwright
+          server = ThreadingHTTPServer(("127.0.0.1", 8765), partial(SimpleHTTPRequestHandler, directory="services/frontend/public"))
+          Thread(target=server.serve_forever, daemon=True).start()
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page()
+              page.set_default_timeout(360000)
+              page.goto("http://127.0.0.1:8765")
+              result = page.evaluate("""() => new Promise((resolve,reject) => {
+                  const w = new Worker('/graph-intelligence-worker.mjs', {type:'module'});
+                  const t=setTimeout(()=>{w.terminate();reject(Error('Inference timed out'))},300000);
+                  w.onmessage=e=>{if(e.data.type==='result'||e.data.type==='error'){clearTimeout(t);w.terminate();resolve(e.data)}};
+                  w.onerror=e=>{clearTimeout(t);w.terminate();reject(Error(e.message||'Worker failed'))};
+                  w.postMessage({id:1,prompt:'Two retrieved documents mention NASA. Document [1] describes Webb. Document [2] describes the Hubble telescope. Explain this shared entity in one sentence.'});
+              })""")
+              print(result)
+              assert result["type"] == "result" and len(result.get("answer","").strip()) > 10, result
+              browser.close()
+          PY
