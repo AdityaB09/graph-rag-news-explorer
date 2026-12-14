@@ -1,0 +1,78 @@
+name: 3D workspace live acceptance
+on:
+  push:
+    branches: [3d-live-acceptance]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 23
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests==2.32.3 playwright
+      - run: python -m playwright install --with-deps chromium
+      - name: Verify production 3D and cumulative packs
+        run: |
+          python - <<'PY'
+          import time,re,requests
+          from playwright.sync_api import sync_playwright
+          base="https://graph-rag-news-explorer.vercel.app"
+          deadline=time.monotonic()+660
+          while time.monotonic()<deadline:
+              try:
+                  h=requests.get(base+"/engine/health",timeout=20).json()
+                  html=requests.get(base,timeout=20).text
+                  if h.get("database_ready") and "Telescope research network" in html:
+                      # New backend accepts more than 20 seed IDs.
+                      r=requests.post(base+"/engine/graph/expand",json={"seed_ids":["ent:__TEST_NONEXISTENT_"+str(i) for i in range(21)],"window_days":3650},timeout=25)
+                      if r.ok: break
+              except (requests.RequestException,ValueError): pass
+              time.sleep(12)
+          else: raise RuntimeError("New backend and frontend not both reachable")
+          with sync_playwright() as p:
+              browser=p.chromium.launch(args=["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"])
+              page=browser.new_page(viewport={"width":1440,"height":1050})
+              errors=[]
+              page.on("pageerror",lambda e:errors.append(str(e)))
+              page.goto(base,wait_until="domcontentloaded",timeout=60000)
+              page.get_by_text("Database connected",exact=True).wait_for(timeout=90000)
+              page.get_by_role("button",name="New session / clear view").click()
+              page.get_by_role("button",name="Ingest source pack").first.click()
+              page.get_by_text(re.compile(r"5/5 jobs completed")).wait_for(timeout=480000)
+              page.get_by_text(re.compile(r"All 5 unique session records")).wait_for(timeout=40000)
+              page.locator('[data-testid="graph-3d"] canvas').first.wait_for(timeout=60000)
+              page.get_by_role("button",name="Fit graph",exact=True).click()
+              page.screenshot(path="3d-telescope.png",full_page=True)
+              page.get_by_role("button",name="Ingest source pack").nth(1).click()
+              page.get_by_text(re.compile(r"3/3 jobs completed")).wait_for(timeout=360000)
+              page.get_by_text(re.compile(r"All 8 unique session records")).wait_for(timeout=40000)
+              page.locator('[data-testid="graph-3d"] canvas').first.wait_for(timeout=60000)
+              page.screenshot(path="3d-accumulated.png",full_page=True)
+              page.get_by_role("button",name="2D fallback").click()
+              page.locator(".graph-canvas svg circle").first.wait_for(timeout=40000)
+              page.get_by_role("button",name="3D universe").click()
+              page.locator('[data-testid="graph-3d"] canvas').first.wait_for(timeout=60000)
+              page.set_viewport_size({"width":390,"height":844})
+              page.wait_for_timeout(1500)
+              assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "Mobile overflow"
+              assert not errors,errors
+              page.screenshot(path="3d-mobile.png",full_page=True)
+              browser.close()
+          print("PASS 3D WebGL, two cumulative source packs, 2D fallback and mobile layout")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: graph-3d-screenshots
+          path: |
+            3d-telescope.png
+            3d-accumulated.png
+            3d-mobile.png
+          if-no-files-found: ignore
