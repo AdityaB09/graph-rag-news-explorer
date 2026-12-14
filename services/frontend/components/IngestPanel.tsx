@@ -1,17 +1,24 @@
 import React,{useState,useRef,useEffect} from "react";
 type Kind="topic"|"rss"|"url";
 type Task={kind:Kind;value:string};
-type Props={apiBase:string;ready?:boolean;onComplete?:(docs:any[])=>void;onBusy?:(busy:boolean)=>void};
+type Props={apiBase:string;ready?:boolean;onComplete?:(docs:any[])=>void;onBusy?:(busy:boolean)=>void;onSaved?:(urls:string[])=>Promise<number>};
 const samples={topic:"James Webb Hubble Roman telescope",rss:"https://www.jpl.nasa.gov/feeds/news/",url:"https://science.nasa.gov/mission/webb/"};
 const topics=["James Webb Space Telescope","Hubble and Roman telescopes","NASA exoplanets","AI semiconductor supply chain","Renewable energy and climate change","Earth observation satellites"];
 const packs=[
  {name:"Telescope research network",detail:"5 official NASA pages · overlapping missions",urls:["https://science.nasa.gov/mission/webb/","https://science.nasa.gov/mission/hubble/","https://science.nasa.gov/roman-and-webb/","https://science.nasa.gov/roman-and-hubble/","https://science.nasa.gov/universe/observatories/"]},
  {name:"Earth & climate network",detail:"3 official NASA pages · earth science",urls:["https://science.nasa.gov/mission/landsat/","https://science.nasa.gov/earth-science/missions/earth-system-observatory/","https://science.nasa.gov/earth-science/missions/"]}
 ];
-export default function IngestPanel({apiBase,ready=true,onComplete,onBusy}:Props){
+export default function IngestPanel({apiBase,ready=true,onComplete,onBusy,onSaved}:Props){
  const [kind,setKind]=useState<Kind>("topic"),[value,setValue]=useState(samples.topic),[status,setStatus]=useState(""),[busy,setBusy]=useState(false),[failed,setFailed]=useState(false),[history,setHistory]=useState<string[]>([]);
  const active=useRef<AbortController|null>(null);
  useEffect(()=>()=>active.current?.abort(),[]);
+ async function openSaved(urls:string[]){
+  if(busy||!ready||!onSaved)return;
+  setBusy(true);onBusy?.(true);setFailed(false);setStatus("Opening saved source evidence…");
+  try{const n=await onSaved(urls);setStatus("Opened "+n+"/"+urls.length+" saved source documents. No publisher requests needed.");setFailed(n!==urls.length)}
+  catch(e:any){setFailed(true);setStatus(e.message||"Saved evidence unavailable")}
+  finally{setBusy(false);onBusy?.(false)}
+ }
  async function run(tasks:Task[]){
   if(active.current||!ready||!tasks.length)return;
   const c=new AbortController();active.current=c;setBusy(true);onBusy?.(true);setFailed(false);let completed=0,saved=0,full=0,feed=0,stored=0;const errors:string[]=[];
@@ -49,8 +56,8 @@ export default function IngestPanel({apiBase,ready=true,onComplete,onBusy}:Props
    setStatus((c.signal.aborted?"Stopped monitoring; server job may continue. ":"")+completed+"/"+tasks.length+" jobs completed · "+saved+" records ("+full+" full, "+feed+" feed, "+stored+" stored)."+(errors.length?" "+errors.length+" failed: "+errors.join("; "):""));
   }finally{active.current=null;setBusy(false);onBusy?.(false)}
  }
- return <section className="panel"><h2>Build your research network</h2><p className="muted">Add several related sources to the same workspace. Existing session records are retained.</p>
- <h3 style={{fontSize:14}}>Recommended source packs</h3>{packs.map(p=><div key={p.name} style={{padding:10,border:"1px solid #d9e2ed",borderRadius:9,marginBottom:8}}><b>{p.name}</b><p className="muted">{p.detail}</p><button disabled={!ready||busy} onClick={()=>void run(p.urls.map(value=>({kind:"url",value})))}>Ingest source pack</button></div>)}
+ return <section className="panel"><h2>Build your research network</h2><p className="muted">Open a saved network for interviews, or collect fresh sources. Session records accumulate.</p>
+ <h3 style={{fontSize:14}}>Recommended source packs</h3>{packs.map(p=><div key={p.name} style={{padding:10,border:"1px solid #d9e2ed",borderRadius:9,marginBottom:8}}><b>{p.name}</b><p className="muted">{p.detail}</p><div className="actions"><button className="primary" disabled={!ready||busy} onClick={()=>void openSaved(p.urls)}>Open saved network</button><button disabled={!ready||busy} onClick={()=>void run(p.urls.map(value=>({kind:"url",value})))}>Ingest source pack</button></div></div>)}
  <div className="tabs">{(["topic","rss","url"] as Kind[]).map(k=><button key={k} className={kind===k?"selected":""} disabled={busy} onClick={()=>{setKind(k);setValue(samples[k])}}>{k==="topic"?"Topic":k==="rss"?"RSS feed":"Article URL"}</button>)}</div>
  <label htmlFor="ingest-input">{kind==="topic"?"Research topic":kind==="rss"?"Approved RSS feed":"Approved article URL"}</label>
  {kind==="topic"&&<select aria-label="Suggested topics" value={topics.includes(value)?value:""} disabled={busy} onChange={e=>{if(e.target.value)setValue(e.target.value)}}><option value="">Choose a suggested topic</option>{topics.map(t=><option key={t}>{t}</option>)}</select>}
